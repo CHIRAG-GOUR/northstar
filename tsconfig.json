@@ -13,12 +13,8 @@
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
     "paths": {
-      "@/*": [
-        "./src/client/*"
-      ],
-      "@shared/*": [
-        "./src/shared/*"
-      ]
+      "@/*": ["./src/client/*"],
+      "@shared/*": ["./src/shared/*"]
     }
   }
 }

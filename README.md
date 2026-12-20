@@ -1,5 +1,7 @@
 # OpsPilot: service usage dashboard
 
+**Live demo:** https://opspilot-service-intelligence.vercel.app · **API:** [/api/health](https://opspilot-service-intelligence.vercel.app/api/health), [/api/usage/summary](https://opspilot-service-intelligence.vercel.app/api/usage/summary)
+
 A small API and one dashboard page for an operations lead who has ten minutes each morning to see what is happening across eight services, using 30 days of usage data (`service-usage.json`).
 
 The first screen answers four questions:
@@ -8,6 +10,8 @@ The first screen answers four questions:
 2. **What changed?** Each figure compares the last 7 days with the 7 before.
 3. **What needs attention?** Rule-based insights. On this dataset they flag **`search`**: its error rate rose 3.2× and its p95 latency 4.2× week over week while its traffic stayed flat.
 4. **Can I trust the numbers?** Every data problem found in the source file, and what was done about it.
+
+**Contents:** [Quick start](#quick-start) · [Features](#features) · [How it works](#how-it-works-end-to-end) · [Architecture](#architecture) · [Engineering decisions](#engineering-decisions-and-trade-offs) · [API](#api) · [Data issues](#the-dataset-and-what-was-wrong-with-it) · [Metrics](#metric-definitions) · [Insight rules](#insight-rules) · [Tests](#tests) · [Deploying](#deploying-to-vercel) · [Walkthrough](#reviewer-walkthrough-about-3-minutes) · [Limitations](#known-limitations) · [Improvements](#what-i-would-improve-with-more-time)
 
 ## Quick start
 
@@ -40,6 +44,62 @@ There is no environment configuration. `PORT` is optional, and the app needs no 
 - **Service detail:** click a service to see a prior-week vs last-week comparison table, daily charts, its findings and the source records behind its data notes. A button filters the whole dashboard to that service.
 - **Data quality:** counts, cleaning decisions and every issue, with the original source record.
 
+## How it works, end to end
+
+The project has three layers, and data flows one way through them:
+
+```
+service-usage.json ──► cleaning ──► metrics + insights ──► Express API ──► React dashboard
+   (read-only)        (once, cached)    (per request)        (JSON)          (display only)
+```
+
+### 1. Loading and cleaning the data (`src/server/data`, `services/cleaning.ts`)
+
+On the first API request, `getDataset()` reads `service-usage.json` and passes it to `cleanDataset()`. The result is cached for the life of the process (on Vercel, the life of a warm function). Cleaning is a pure function that never touches the file. It works in four steps:
+
+1. **Validate each record** with a Zod schema: a real calendar date, a non-empty service name, non-negative integer counts, and `errors ≤ requests`. Records that fail are excluded and reported. Latency and cost are checked separately (step 3), so one bad field doesn't throw away a whole day.
+2. **One record per service per day.** Service names are trimmed and lower-cased, then records are grouped by `(date, service)`. Exact copies are dropped. When two _different_ records claim the same day, the one whose name was already canonical is kept and the other is excluded. Neither is merged or averaged.
+3. **Field checks on kept records.** A negative cost or latency is removed (set to `null`) with a note. A `null` stays `null`, so it's never confused with a real 0.
+4. **Find missing days.** Every service is expected on every day of the coverage. A day without a record is reported as a gap and is _not_ filled in.
+
+The output is a sorted list of clean records plus a list of issues. Each issue says what was found, what was done, and which source row it came from.
+
+### 2. Turning records into answers (`services/metrics.ts`, `insights.ts`, `dashboard.ts`)
+
+Every endpoint starts by turning the query string into a **filter**: a list of services and a date range. `validation.ts` checks the query with Zod, rejects unknown services, and clamps dates to the data's coverage. Then:
+
+- **`metrics.ts`** computes totals (Σ requests, Σ errors, weighted error rate, cost over valid days) and a **daily series**. A day where a selected service didn't report gets `null` instead of a partial sum, so the chart shows a gap rather than a fake dip.
+- **Week-over-week** takes the 7 days ending at the filter's end date and the 7 days before. Per-day averages divide by _observed_ days, so a missing day doesn't read as a drop in traffic. If there aren't 14 days of history, the comparison is `null` and the UI says why.
+- **`insights.ts`** runs each rule per service over those two weeks (error rate, p95, traffic) and adds a data-quality note when a service has issues in the period. The worst severity sets the service's status: _Investigate_, _Watch_ or _Healthy_.
+- **`dashboard.ts`** combines these into the response for each endpoint. Because every endpoint goes through the same functions with the same filter, the KPI cards, chart, table and insights can't disagree with each other.
+
+### 3. The API (`src/server/app.ts`, `routes.ts`, `middleware/errors.ts`)
+
+`routes.ts` is a thin layer: parse the query, call one service function, return `{ data }`. Errors from anywhere (a Zod failure, an unknown service, a crash) reach one error handler. It returns `{ error: { code, message } }` with the right status, never caches it, and logs unexpected errors on the server without sending stack traces or file paths to the client. Successful responses get a short cache header, because the data never changes.
+
+The same `createApp()` runs in two places:
+
+- **Locally**, `src/server/local.ts` adds Vite as middleware (`npm run dev`) or serves the built `dist/` (`npm start`). That's one process on one port.
+- **On Vercel**, `api/index.ts` exports the app as a serverless function, `vercel.json` sends every `/api/*` request to it, and the static frontend is served from the CDN.
+
+### 4. The dashboard (`src/client`)
+
+`App.tsx` holds the only shared state: the filters (service, from, to), the search text and which service is open in the detail panel. It makes three requests on load (`/api/usage/summary`, `/api/services` and `/api/data-quality`), one more each time a filter changes, and one when a service is opened. `lib/api.ts` (`useApi`) cancels a request that a newer filter has made stale, and keeps showing the previous data while the new data loads, so the page doesn't flash empty.
+
+Each section in `features/` receives the summary and only formats it. None of them recalculates a metric:
+
+| Section              | File                     | Reads                                      |
+| -------------------- | ------------------------ | ------------------------------------------ |
+| Filters              | `FilterBar.tsx`          | coverage dates, service list               |
+| Overview KPIs        | `KpiCards.tsx`           | `summary.totals`, `summary.comparison`     |
+| Trend chart          | `TrendChart.tsx`         | `summary.daily`                            |
+| What needs attention | `InsightsPanel.tsx`      | `summary.insights`                         |
+| Services table       | `ServiceTable.tsx`       | `summary.rows` (search and sort are local) |
+| Service detail       | `ServiceDetailSheet.tsx` | its own request to `/api/services/:id`     |
+| Data quality         | `DataQualityPanel.tsx`   | `/api/data-quality`                        |
+
+Search and sorting only reorder rows that are already loaded, so they run in the browser without another request.
+
 ## Architecture
 
 ```
@@ -66,6 +126,20 @@ Decisions behind this layout:
 - **All metrics are computed on the server.** The client only formats numbers. Cleaning, metrics and insights are pure functions over plain arrays, so they're easy to test.
 - **No database or state library.** The data is 241 rows and read-only. It's cleaned once per process (or per serverless cold start) and kept in memory. React state plus a small `useApi` hook covers the UI.
 - **One process locally.** `npm run dev` runs Express with Vite mounted as middleware, so there's one port and no proxy setup.
+
+## Engineering decisions and trade-offs
+
+| Decision                                                                            | Why                                                                                         | Trade-off                                                                             |
+| ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| Exclude the conflicting `Payments-API` row instead of relabelling it as web-gateway | The evidence points to web-gateway, but relabelling would be a guess shown as fact          | web-gateway shows a gap on Oct 19 instead of a probably-correct value                 |
+| Missing values stay `null`; no imputation                                           | A filled-in or zero value looks like a real measurement                                     | Totals are sums of what was reported, and the KPI cards say how many days are missing |
+| Compare whole weeks (last 7 vs previous 7)                                          | Weekend traffic is ~40% lower; any other window mixes weekdays unevenly                     | Reacts slower than a daily comparison (see improvements)                              |
+| p95 only per service                                                                | Percentiles can't be added or averaged across services                                      | No "overall latency" number on the overview                                           |
+| Error rate = Σ errors ÷ Σ requests                                                  | Weights busy services and days correctly; a mean of daily rates would overweight quiet days | None for this data                                                                    |
+| Fixed, documented thresholds                                                        | Easy to read, test and explain                                                              | Not tuned to each service's normal variation                                          |
+| Metrics on the server, one summary endpoint for the page                            | One source of truth; one request per filter change                                          | The client can't recalculate without the API (fine for this size)                     |
+| Clean once per process, in memory                                                   | 241 rows; no reason for a database                                                          | A real deployment would need a data store and refresh                                 |
+| Status shown as icon + text, not colour alone                                       | Readable for colour-blind users and in print                                                | —                                                                                     |
 
 ## API
 
@@ -174,7 +248,7 @@ The repo is set up for a single Vercel project (`vercel.json`):
 - The **API** is one serverless function, `api/index.ts`, which exports the same Express app used locally. `/api/(.*)` is rewritten to it, and Express does the routing.
 - `service-usage.json` is bundled into the function with `includeFiles` and read once per cold start. Nothing writes to disk, and no state needs to survive between requests.
 
-Steps: push the repo to GitHub → in Vercel, **Add New → Project → Import** the repository → keep the detected settings (they come from `vercel.json`) → **Deploy**. Then check `/`, `/api/health` and `/api/usage/summary?service=search` on the deployment URL.
+To deploy your own copy: in Vercel, **Add New → Project → Import** this repository → keep the detected settings (they come from `vercel.json`) → **Deploy**. Or, with the Vercel CLI, run `vercel` for a preview and `vercel --prod` for production. Then check `/`, `/api/health` and `/api/usage/summary?service=search` on the deployment URL.
 
 ## Reviewer walkthrough (about 3 minutes)
 
