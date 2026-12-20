@@ -4,7 +4,7 @@
 
 **Find direction in your data.** NorthStar is a small operations intelligence platform: it turns 30 days of usage data across eight services into a clear answer to "what needs my attention this morning, and why?"
 
-**Live demo:** https://opspilot-service-intelligence.vercel.app · **API:** [/api/health](https://opspilot-service-intelligence.vercel.app/api/health), [/api/usage/summary](https://opspilot-service-intelligence.vercel.app/api/usage/summary)
+**Live demo:** https://northstar-ten-lime.vercel.app · **API:** [/api/health](https://northstar-ten-lime.vercel.app/api/health), [/api/usage/summary](https://northstar-ten-lime.vercel.app/api/usage/summary)
 
 A small API and a four-page app for an operations lead who has ten minutes each morning, built on the supplied `service-usage.json`. The Overview answers four questions:
 
@@ -317,7 +317,6 @@ To deploy your own copy: in Vercel, **Add New → Project → Import** this repo
 - The chart's metric tab is not part of the URL.
 - First load is about 171 kB of JavaScript gzipped (React, GSAP, app code); Recharts adds about 120 kB when the chart or Service Explorer loads.
 - The tour remembers that it was seen per browser (`localStorage`); with storage blocked it stays hidden rather than showing on every visit. It can always be opened from the **Tour** button.
-- The live demo still runs at its original `opspilot-service-intelligence` address; renaming the Vercel project and GitHub repository is an account change, not a code change.
 
 ## What I would improve with more time
 
