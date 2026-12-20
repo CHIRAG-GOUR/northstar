@@ -16,6 +16,7 @@ export function FilterBar({
   onChange,
   onReset,
   canReset,
+  showService = true,
 }: {
   filters: Filters;
   services: ServiceInfo[];
@@ -23,6 +24,8 @@ export function FilterBar({
   onChange: (next: Partial<Filters>) => void;
   onReset: () => void;
   canReset: boolean;
+  /** The Service Explorer picks its service itself. */
+  showService?: boolean;
 }) {
   const from = filters.from ?? coverage?.from ?? '';
   const to = filters.to ?? coverage?.to ?? '';
@@ -48,24 +51,26 @@ export function FilterBar({
 
   return (
     <div className="flex flex-wrap items-end gap-x-4 gap-y-3" role="group" aria-label="Dashboard filters">
-      <label className="flex flex-col gap-1 text-xs font-medium">
-        <span className="text-muted-foreground">Service</span>
-        <Select value={filters.service ?? ALL} onValueChange={(v) => onChange({ service: v === ALL ? null : v })}>
-          <SelectTrigger className="w-48 bg-card" aria-label="Service">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value={ALL}>All services ({services.length})</SelectItem>
-            {services.map((s) => (
-              <SelectItem key={s.id} value={s.id}>
-                {s.id}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </label>
+      {showService && (
+        <label data-tour="service" className="flex flex-col gap-1 text-xs font-medium">
+          <span className="text-muted-foreground">Service</span>
+          <Select value={filters.service ?? ALL} onValueChange={(v) => onChange({ service: v === ALL ? null : v })}>
+            <SelectTrigger className="w-48 bg-card" aria-label="Service">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={ALL}>All services ({services.length})</SelectItem>
+              {services.map((s) => (
+                <SelectItem key={s.id} value={s.id}>
+                  {s.id}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </label>
+      )}
 
-      <div className="flex items-end gap-2">
+      <div data-tour="dates" className="flex items-end gap-2">
         <label className="flex flex-col gap-1 text-xs font-medium">
           <span className="text-muted-foreground">From</span>
           <Input
@@ -92,7 +97,7 @@ export function FilterBar({
         </label>
       </div>
 
-      <div className="flex flex-wrap gap-1.5" role="group" aria-label="Date presets">
+      <div data-tour="presets" className="flex flex-wrap gap-1.5" role="group" aria-label="Date presets">
         {presets.map((p) => (
           <Button
             key={p.label}
@@ -107,7 +112,7 @@ export function FilterBar({
         ))}
       </div>
 
-      <Button size="sm" variant="ghost" onClick={onReset} disabled={!canReset} className="ml-auto">
+      <Button data-tour="reset" size="sm" variant="ghost" onClick={onReset} disabled={!canReset} className="ml-auto">
         <RotateCcw aria-hidden /> Reset filters
       </Button>
     </div>

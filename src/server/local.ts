@@ -19,5 +19,5 @@ if (prod) {
 }
 
 app.listen(port, () => {
-  console.log(`OpsPilot ${prod ? '(production build)' : '(dev)'} → http://localhost:${port}`);
+  console.log(`NorthStar ${prod ? '(production build)' : '(dev)'} → http://localhost:${port}`);
 });

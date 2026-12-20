@@ -5,19 +5,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ServiceTable } from '@/features/ServiceTable';
 import { summary } from './fixtures';
 
-// jsdom has no matchMedia; GSAP's ScrollTrigger needs one at import. Report reduced motion so nothing animates.
-vi.hoisted(() => {
-  window.matchMedia = (media: string) =>
-    ({
-      matches: media.includes('reduce') && !media.includes('no-preference'),
-      media,
-      addEventListener() {},
-      removeEventListener() {},
-      addListener() {},
-      removeListener() {},
-    }) as unknown as MediaQueryList;
-});
-
 afterEach(cleanup);
 
 function Harness({ onOpen }: { onOpen: (id: string) => void }) {

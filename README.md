@@ -1,10 +1,12 @@
-# OpsPilot: service usage dashboard
+<p><img src="public/brand/northstar-logo.svg" alt="NorthStar, Operations Intelligence" height="48"></p>
+
+# NorthStar
+
+**Find direction in your data.** NorthStar is a small operations intelligence platform: it turns 30 days of usage data across eight services into a clear answer to "what needs my attention this morning, and why?"
 
 **Live demo:** https://opspilot-service-intelligence.vercel.app · **API:** [/api/health](https://opspilot-service-intelligence.vercel.app/api/health), [/api/usage/summary](https://opspilot-service-intelligence.vercel.app/api/usage/summary)
 
-A small API and one dashboard page for an operations lead who has ten minutes each morning to see what is happening across eight services, using 30 days of usage data (`service-usage.json`).
-
-The first screen answers four questions:
+A small API and a four-page app for an operations lead who has ten minutes each morning, built on the supplied `service-usage.json`. The Overview answers four questions:
 
 1. **How much traffic, how healthy, at what cost?** Requests, error rate and cost for the selected services and dates.
 2. **What changed?** Each figure compares the last 7 days with the 7 before.
@@ -34,6 +36,17 @@ Other commands:
 
 There is no environment configuration. `PORT` is optional, and the app needs no secrets, database or external services.
 
+## Pages
+
+| Page                 | Path            | What it's for                                                                                                                   |
+| -------------------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| **Overview**         | `/`             | The 30-second read: KPIs, the daily trend, what needs attention and every service side by side. The default landing page.       |
+| **Service Explorer** | `/services/:id` | One service in depth: daily history with normal-range bands, last week against the week before, findings and source records.    |
+| **Insights**         | `/insights`     | Every alert with the rule behind it, a week-over-week table for all services (largest traffic change first) and the data notes. |
+| **Data Quality**     | `/data-quality` | Every problem found in the source file, what was done about it, and the original record.                                        |
+
+Filters (service, from, to, table search) live in the query string and carry over between pages, so `/insights?service=search&to=2026-10-22` is a complete, shareable view. All four pages read the same API; none recalculates a metric.
+
 ## Features
 
 - **Filters:** service, date range (the from/to inputs or 30/14/7-day presets) and reset. Every number, chart, table row and insight comes from the same filtered API response, so the sections cannot disagree.
@@ -42,8 +55,9 @@ There is no environment configuration. `PORT` is optional, and the app needs no 
 - **Trend chart:** daily requests, error rate, cost or p95 latency. Days with incomplete data are gaps, never partial totals. The comparison window is tinted. With one service selected, a grey band shows each day's **normal range**, days outside it get a marker, and a dashed line marks **where a regression started** ("Outside normal from Oct 21"). A data table is available below the chart.
 - **What needs attention:** alerts with the numbers behind them, when the change started, and a "How this was calculated" section showing the rule and why it matters.
 - **Services table:** sortable and searchable by name or region. Shows status (with "since Oct 21" when a change is ongoing), share of traffic, a 30-day sparkline, and week-over-week change in requests, error rate and p95.
-- **Service detail:** click a service to see a prior-week vs last-week comparison table, daily charts with the same normal bands and markers, its findings and the source records behind its data notes. A button filters the whole dashboard to that service.
-- **Motion:** GSAP animates what changed, not decoration: KPI numbers count to their new value, re-sorted rows glide to their new place (Flip), share bars and sparklines draw in, sections reveal on scroll, and the sidebar follows the section on screen. Everything is skipped when the OS asks for reduced motion.
+- **Service Explorer:** pick a service (the list is ordered by status, so the one needing attention comes first) to see a prior-week vs last-week comparison table, daily charts with the same normal bands and markers, its findings and the source records behind its data notes. "Show on overview" filters the Overview to it.
+- **Guided tour:** first-time visitors get an 11-step tour that highlights each control and says what it does. **Skip tour** (or Esc) ends it, and finishing or skipping is remembered in `localStorage`, so it appears once. The **Tour** button in the header replays it. Arrow keys step through it, and focus stays inside the tour card.
+- **Motion:** GSAP animates what changed, not decoration: KPI numbers count to their new value, re-sorted rows glide to their new place (Flip), share bars and sparklines draw in, each page's blocks rise in when it opens, and the tour's spotlight glides between controls. Everything is skipped when the OS asks for reduced motion.
 - **Data quality:** counts, cleaning decisions and every issue, with the original source record.
 
 ## How it works, end to end
@@ -87,23 +101,25 @@ The same `createApp()` runs in two places:
 
 ### 4. The dashboard (`src/client`)
 
-`App.tsx` holds the only shared state: the filters (service, from, to), the search text and which service is open in the detail panel. It makes three requests on load (`/api/usage/summary`, `/api/services` and `/api/data-quality`), one more each time a filter changes, and one when a service is opened. `lib/api.ts` (`useApi`) cancels a request that a newer filter has made stale, and keeps showing the previous data while the new data loads, so the page doesn't flash empty.
+`App.tsx` holds the only shared state: the filters (service, from, to) and the search text. `lib/router.ts` maps the path to a page with `history.pushState` and `popstate` (no router library), so Back and Forward work and every page has a real URL. App makes three requests on load (`/api/usage/summary`, `/api/services` and `/api/data-quality`) and one more each time a filter changes; the Service Explorer requests `/api/services/:id`. `lib/api.ts` (`useApi`) cancels a request that a newer filter has made stale, and keeps showing the previous data while the new data loads, so the page doesn't flash empty.
 
 Each section in `features/` receives the summary and only formats it. None of them recalculates a metric:
 
-| Section              | File                     | Reads                                      |
-| -------------------- | ------------------------ | ------------------------------------------ |
-| Filters              | `FilterBar.tsx`          | coverage dates, service list               |
-| Overview KPIs        | `KpiCards.tsx`           | `summary.totals`, `summary.comparison`     |
-| Trend chart          | `TrendChart.tsx`         | `summary.daily`                            |
-| What needs attention | `InsightsPanel.tsx`      | `summary.insights`                         |
-| Services table       | `ServiceTable.tsx`       | `summary.rows` (search and sort are local) |
-| Service detail       | `ServiceDetailSheet.tsx` | its own request to `/api/services/:id`     |
-| Data quality         | `DataQualityPanel.tsx`   | `/api/data-quality`                        |
+| Section              | File                   | Reads                                      |
+| -------------------- | ---------------------- | ------------------------------------------ |
+| Filters              | `FilterBar.tsx`        | coverage dates, service list               |
+| Overview KPIs        | `KpiCards.tsx`         | `summary.totals`, `summary.comparison`     |
+| Trend chart          | `TrendChart.tsx`       | `summary.daily`                            |
+| What needs attention | `InsightsPanel.tsx`    | `summary.insights`                         |
+| Services table       | `ServiceTable.tsx`     | `summary.rows` (search and sort are local) |
+| Service Explorer     | `ServiceExplorer.tsx`  | its own request to `/api/services/:id`     |
+| Insights page        | `InsightsPage.tsx`     | `summary.insights`, `summary.rows`         |
+| Data quality         | `DataQualityPanel.tsx` | `/api/data-quality`                        |
+| Guided tour          | `Tour.tsx`             | `data-tour` attributes on the controls     |
 
 Search and sorting only reorder rows that are already loaded, so they run in the browser without another request.
 
-`lib/url.ts` reads the view from the address bar on load (dropping malformed values; the API checks the rest) and `App.tsx` writes it back with `history.replaceState` on every change. `lib/motion.tsx` registers GSAP once and exports `prefersMotion()`, which every animation checks first. The trend chart and detail panel are lazy-loaded, so Recharts (about 120 kB gzipped) downloads after the KPIs and table are on screen.
+`lib/url.ts` reads the filters from the address bar on load (dropping malformed values; the API checks the rest) and `App.tsx` writes it back with `history.replaceState` on every change. `lib/motion.tsx` registers GSAP once and exports `prefersMotion()`, which every animation checks first. The trend chart and Service Explorer are lazy-loaded, so Recharts (about 120 kB gzipped) downloads after the KPIs and table are on screen.
 
 ## Architecture
 
@@ -124,8 +140,11 @@ src/server/
     dashboard.ts             Combines the above for each endpoint
 src/shared/                  Response types and date helpers used by both sides
 src/client/                  React app (features/ = one file per dashboard section)
-  lib/url.ts                 View state <-> URL query
+  lib/router.ts              Path <-> page, without a router library
+  lib/url.ts                 Filters <-> URL query
   lib/motion.tsx             GSAP setup, reduced-motion check, animated numbers
+  components/brand.tsx       NorthStar mark and wordmark
+public/brand/                Logo and symbol SVGs (light and dark); favicon in public/favicon.svg
 tests/unit, tests/integration, tests/ui
 .github/workflows/ci.yml     Typecheck, lint, tests, build and format check on every push and PR
 ```
@@ -146,7 +165,8 @@ Decisions behind this layout:
 | Daily check: median ± 3.5 × MAD of the last 14 comparable days                      | Robust to the odd spike; scales to each service's own noise instead of one global threshold | Needs about a week of history before it can judge a day                                 |
 | Days already flagged are left out of later baselines                                | Otherwise a sustained incident becomes the new "normal" after a few days                    | After a real, permanent change the band stays at the old level until history catches up |
 | Requests compare weekdays with weekdays, weekends with weekends                     | Only four weeks of data: too few same-weekday points for a robust baseline                  | Ignores smaller differences between individual weekdays                                 |
-| Lazy-load the chart and detail panel                                                | Recharts is the largest dependency; the KPIs and table don't need it                        | The chart appears a moment after the rest of the page                                   |
+| Lazy-load the chart and Service Explorer                                            | Recharts is the largest dependency; the KPIs and table don't need it                        | The chart appears a moment after the rest of the page                                   |
+| Pages as paths with a small hook, not a router library                              | Four flat pages and one parameter; a dependency would add more than it saves                | No nested routes or loaders (none are needed)                                           |
 | p95 only per service                                                                | Percentiles can't be added or averaged across services                                      | No "overall latency" number on the overview                                             |
 | Error rate = Σ errors ÷ Σ requests                                                  | Weights busy services and days correctly; a mean of daily rates would overweight quiet days | None for this data                                                                      |
 | Fixed, documented thresholds for the weekly rules                                   | Easy to read, test and explain                                                              | Not tuned per service (the daily check covers that)                                     |
@@ -256,7 +276,7 @@ On this dataset: `search` error rate and p95 leave their range on **Oct 21** and
 npm test
 ```
 
-63 tests across 9 files. CI (`.github/workflows/ci.yml`) runs `npm run check` (typecheck, lint, all tests, build) and a Prettier check on every push to `main` and every pull request.
+67 tests across 9 files. CI (`.github/workflows/ci.yml`) runs `npm run check` (typecheck, lint, all tests, build) and a Prettier check on every push to `main` and every pull request.
 
 - `tests/unit/cleaning.test.ts`: the real file (241 → 239 records, exactly the 7 issues above, source not mutated, the `Payments-API` row not merged, negative cost removed but the day kept). Also edge cases: duplicates, name normalization, conflicts, zero vs missing, impossible dates, gaps.
 - `tests/unit/metrics.test.ts`: service and date filtering, weighted error rate, cost with invalid days, gaps in daily series, week windows, and missing days not counting as drops.
@@ -264,7 +284,7 @@ npm test
 - `tests/integration/api.test.ts` (Supertest): endpoints, filtering, summary totals matching raw records, 400/404 cases, and a 500 that leaks no internal details.
 - `tests/unit/format.test.ts`: signed change formatting (no "-0.00").
 - `tests/unit/anomalies.test.ts`: a stable series stays quiet, a step change is flagged from its first day and stays flagged, a normal weekend dip isn't an anomaly, too little history isn't judged, a one-day spike makes no run; on the real file, `search`'s runs start Oct 21, the early warning appears at Oct 22, and nothing fires at Oct 20.
-- `tests/ui/*.test.tsx` (Testing Library, jsdom): the service table's status order, "since" label, sorting, search and empty state, and opening a service; the app restoring a shared link, Reset clearing the URL, and malformed link parameters being dropped; URL parsing and writing.
+- `tests/ui/*.test.tsx` (Testing Library, jsdom): the service table's status order, "since" label, sorting, search and empty state, and opening a service; the app restoring a shared link, Reset clearing the URL, malformed link parameters being dropped, moving between pages with the filters kept, and the tour showing once to a first-time visitor (Skip remembered, Tour button replays it); URL and route parsing.
 
 ## Deploying to Vercel
 
@@ -278,14 +298,15 @@ To deploy your own copy: in Vercel, **Add New → Project → Import** this repo
 
 ## Reviewer walkthrough (about 3 minutes)
 
-1. Open the app. The **Needs attention** card shows `search`, and the insight panel says why (error rate 3.2×, p95 4.2×, flat traffic).
+1. Open the app. The guided tour starts (first visit only); step through it or press **Skip tour**. On the **Overview**, the **Needs attention** card shows `search`, and the panel says why (error rate 3.2×, p95 4.2×, flat traffic).
 2. Open **How this was calculated** on an insight to see the exact rule.
 3. Choose **search** in the Service filter, then the **p95 latency** tab: latency climbs from about 250 ms to 1,389 ms over the last ten days.
 4. Switch to **Error rate**: the grey band is search's normal range, dots mark days outside it, and the dashed line says **Outside normal from Oct 21**.
 5. Set **To** to Oct 22: the week-over-week rules haven't fired yet, but the panel already shows two warnings for `search` from the daily check. Copy the URL into a new tab: the same view opens.
-6. **Reset filters**, then click **web-gateway** in the table: 29 of 30 days reported, with the Oct 19 gap explained.
-7. Scroll to **Data quality** and open **Show source record** on the conflicting `Payments-API` row.
-8. Use the links in the page footer to open the same view as raw API JSON.
+6. **Reset filters** and open **Service Explorer**, then choose **web-gateway**: 29 of 30 days reported, with the Oct 19 gap explained.
+7. Open **Insights** for every alert and the week-over-week table for all eight services.
+8. Open **Data Quality** and **Show source record** on the conflicting `Payments-API` row.
+9. Use the links in the page footer to open the same view as raw API JSON.
 
 ## Known limitations
 
@@ -294,7 +315,9 @@ To deploy your own copy: in Vercel, **Add New → Project → Import** this repo
 - With 30 days of data, the daily check can't judge error rate or p95 before about Oct 9, and requests compare weekday groups rather than the same weekday.
 - UI tests cover the table, URL state and app wiring in jsdom; charts and animations were checked by hand in Chrome (desktop and 390 px mobile, plus a simulated reduced-motion preference), not by automated browser tests.
 - The chart's metric tab is not part of the URL.
-- First load is about 185 kB of JavaScript gzipped (React, GSAP, app code); Recharts adds about 120 kB when the chart loads.
+- First load is about 171 kB of JavaScript gzipped (React, GSAP, app code); Recharts adds about 120 kB when the chart or Service Explorer loads.
+- The tour remembers that it was seen per browser (`localStorage`); with storage blocked it stays hidden rather than showing on every visit. It can always be opened from the **Tour** button.
+- The live demo still runs at its original `opspilot-service-intelligence` address; renaming the Vercel project and GitHub repository is an account change, not a code change.
 
 ## What I would improve with more time
 
@@ -303,8 +326,21 @@ To deploy your own copy: in Vercel, **Add New → Project → Import** this repo
 - **End-to-end browser tests** (Playwright) for the chart markers and the detail panel, run in CI against the production build.
 - **A real data source** that refreshes daily, with the cleaning report kept per load so data problems can be tracked over time.
 
+## Brand
+
+The NorthStar mark is a four-point star whose north blade is detached from the rest by a thin chevron of space: one fixed point of reference, held apart from everything moving below it. It's drawn from two flat shapes (teal north, navy base) with no gradients, so it holds at favicon size. A heavier small-size cut is used at 32 px and below.
+
+| Asset                  | File                                                                          |
+| ---------------------- | ----------------------------------------------------------------------------- |
+| Logo, light background | `public/brand/northstar-logo.svg`                                             |
+| Logo, dark background  | `public/brand/northstar-logo-dark.svg`                                        |
+| Symbol, light / dark   | `public/brand/northstar-symbol.svg`, `public/brand/northstar-symbol-dark.svg` |
+| Favicon                | `public/favicon.svg`                                                          |
+
 ## How this was built
 
 Built with **Claude Code** (Anthropic) as the coding agent. It profiled the dataset, proposed the cleaning rules and metric definitions, wrote the code and tests, and checked the running app in a browser (filters, detail view, reset, mobile layout, console errors). Bugs found that way were fixed and are covered by tests where testable: field-level issues missing their source row, OS dark mode leaking into the light theme, and a "-0.00 pp" display.
+
+A third round, also with Claude Code, restructured the app into four pages, added the guided tour and created the NorthStar identity (all SVGs written by hand in the repository; no image generation). Browser checks caught the tour's focus being refused while its card faded in, and an entrance fade that StrictMode's double mount could leave half-transparent.
 
 A second iteration, also with Claude Code, added the daily normal-range check, the chart markers, URL state, UI tests, CI, code splitting and the GSAP motion layer. The browser checks for that round caught a wrong CSS variable name that made the outside-range markers render black, and an empty row the band series added to chart tooltips.

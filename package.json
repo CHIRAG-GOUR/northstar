@@ -1,7 +1,7 @@
 {
-  "name": "opspilot-service-intelligence",
+  "name": "northstar",
   "version": "1.0.0",
-  "description": "OpsPilot: operational intelligence dashboard for 30 days of service usage data.",
+  "description": "NorthStar: an operations intelligence platform for 30 days of service usage data.",
   "scripts": {
     "dev": "tsx watch --clear-screen=false src/server/local.ts",
     "build": "vite build",

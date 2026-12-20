@@ -1,9 +1,9 @@
 import { Crosshair } from 'lucide-react';
 import { Area, ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import type { Change, DailyPoint, Onset, ServiceDetail, ServiceStatus } from '@shared/types';
+import type { Change, DailyPoint, Onset, ServiceDetail, ServiceStatus, Summary } from '@shared/types';
 import { Delta, ErrorState, Skeleton, StatusBadge } from '@/components/common';
 import { Button } from '@/components/ui/button';
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
+import { Card } from '@/components/ui/card';
 import { toQuery, useApi } from '@/lib/api';
 import { fmt, formatDay, formatRange, relativeChange, signed } from '@/lib/format';
 import { prefersMotion } from '@/lib/motion';
@@ -30,7 +30,7 @@ function MiniChart({
   return (
     <div className="rounded-lg border p-3">
       <div className="text-muted-foreground text-xs font-medium">{label}</div>
-      <div className="mt-2 h-28" role="img" aria-label={`Daily ${label.toLowerCase()} for the selected period`}>
+      <div className="mt-2 h-36" role="img" aria-label={`Daily ${label.toLowerCase()} for the selected period`}>
         <ResponsiveContainer width="100%" height="100%">
           <ComposedChart data={data} margin={{ top: 4, right: 4, bottom: 0, left: 0 }}>
             <XAxis dataKey="date" hide />
@@ -113,10 +113,10 @@ function ComparisonRow({
   );
 }
 
-function DetailBody({ detail, onFocus }: { detail: ServiceDetail; onFocus: () => void }) {
+function DetailBody({ detail }: { detail: ServiceDetail }) {
   const { totals, comparison: c } = detail;
   return (
-    <div className="space-y-6 px-4 pb-8">
+    <div className="space-y-6 px-5">
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         {[
           ['Requests', fmt.compact(totals.requests)],
@@ -205,61 +205,101 @@ function DetailBody({ detail, onFocus }: { detail: ServiceDetail; onFocus: () =>
           <IssueList issues={detail.issues} />
         </section>
       )}
-
-      <Button onClick={onFocus} variant="outline" className="w-full">
-        <Crosshair aria-hidden /> Filter the whole dashboard to {detail.service.id}
-      </Button>
     </div>
   );
 }
 
-export function ServiceDetailSheet({
+const STATUS_ORDER: Record<ServiceStatus, number> = { investigate: 0, watch: 1, healthy: 2 };
+
+/** Service Explorer page: pick a service on the left, investigate it on the right. */
+export function ServiceExplorer({
   serviceId,
-  status,
   from,
   to,
-  onClose,
+  onSelect,
   onFocus,
 }: {
   serviceId: string | null;
-  status: ServiceStatus | undefined;
   from: string | null;
   to: string | null;
-  onClose: () => void;
+  onSelect: (id: string) => void;
   onFocus: (id: string) => void;
 }) {
-  const path = serviceId ? `/api/services/${encodeURIComponent(serviceId)}${toQuery({ from, to })}` : null;
+  // All services for the picker, whatever the overview's service filter is.
+  const overview = useApi<Summary>(`/api/usage/summary${toQuery({ from, to })}`);
+  const rows = [...(overview.data?.rows ?? [])].sort(
+    (a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status] || a.service.localeCompare(b.service),
+  );
+  // No service in the path: start with the one most in need of attention.
+  const selected = serviceId ?? rows[0]?.service ?? null;
+  const row = rows.find((r) => r.service === selected);
+
+  const path = selected ? `/api/services/${encodeURIComponent(selected)}${toQuery({ from, to })}` : null;
   const { data, error, retry } = useApi<ServiceDetail>(path);
-  const detail = data?.service.id === serviceId ? data : undefined;
+  const detail = data?.service.id === selected ? data : undefined;
 
   return (
-    <Sheet open={serviceId !== null} onOpenChange={(open) => !open && onClose()}>
-      <SheetContent className="overflow-y-auto data-[side=right]:w-full data-[side=right]:sm:max-w-2xl">
-        <SheetHeader>
-          <div className="flex items-center gap-2">
-            <SheetTitle className="text-lg">{serviceId}</SheetTitle>
-            {status && <StatusBadge status={status} />}
+    <div className="grid items-start gap-4 lg:grid-cols-[240px_1fr]">
+      <Card className="gap-0 p-2 shadow-xs">
+        <h2 className="text-muted-foreground px-2 pt-1 pb-2 text-xs font-medium">Services</h2>
+        {!overview.data ? (
+          <div className="space-y-1.5 p-1">
+            {[0, 1, 2, 3].map((i) => (
+              <Skeleton key={i} className="h-9" />
+            ))}
           </div>
-          <SheetDescription>
-            {detail
-              ? `${detail.service.region} · ${formatRange(detail.period.from, detail.period.to)}`
-              : 'Loading service details…'}
-          </SheetDescription>
-        </SheetHeader>
+        ) : (
+          <nav aria-label="Choose a service" className="grid grid-cols-2 gap-0.5 sm:grid-cols-4 lg:grid-cols-1">
+            {rows.map((r) => (
+              <button
+                key={r.service}
+                type="button"
+                aria-current={r.service === selected ? 'page' : undefined}
+                onClick={() => onSelect(r.service)}
+                className="hover:bg-muted aria-[current=page]:bg-brand-soft focus-visible:ring-ring/50 flex flex-col items-start rounded-md px-2.5 py-1.5 text-left outline-none focus-visible:ring-2"
+              >
+                <span className="text-foreground text-sm font-medium">{r.service}</span>
+                <StatusBadge status={r.status} size="xs" />
+              </button>
+            ))}
+          </nav>
+        )}
+      </Card>
+
+      <Card className="gap-0 py-5 shadow-xs">
+        <div className="flex flex-wrap items-start justify-between gap-3 px-5 pb-5">
+          <div>
+            <div className="flex items-center gap-2">
+              <h2 className="text-foreground text-lg font-semibold">{selected ?? 'Service'}</h2>
+              {row && <StatusBadge status={row.status} />}
+              {row?.since && <span className="text-muted-foreground text-xs">since {formatDay(row.since)}</span>}
+            </div>
+            <p className="text-muted-foreground text-sm">
+              {detail
+                ? `${detail.service.region} · ${formatRange(detail.period.from, detail.period.to)}`
+                : 'Loading service details…'}
+            </p>
+          </div>
+          {detail && (
+            <Button onClick={() => onFocus(detail.service.id)} variant="outline" size="sm">
+              <Crosshair aria-hidden /> Show on overview
+            </Button>
+          )}
+        </div>
         {error ? (
-          <div className="px-4">
+          <div className="px-5">
             <ErrorState message={error} onRetry={retry} />
           </div>
         ) : !detail ? (
-          <div className="space-y-3 px-4">
+          <div className="space-y-3 px-5">
             <Skeleton className="h-20" />
             <Skeleton className="h-40" />
             <Skeleton className="h-32" />
           </div>
         ) : (
-          <DetailBody detail={detail} onFocus={() => onFocus(detail.service.id)} />
+          <DetailBody detail={detail} />
         )}
-      </SheetContent>
-    </Sheet>
+      </Card>
+    </div>
   );
 }

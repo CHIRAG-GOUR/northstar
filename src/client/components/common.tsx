@@ -18,11 +18,13 @@ const SEVERITY = {
   info: { label: 'Data note', icon: Info, className: 'text-muted-foreground' },
 } as const;
 
-export function StatusBadge({ status }: { status: ServiceStatus }) {
+export function StatusBadge({ status, size = 'sm' }: { status: ServiceStatus; size?: 'sm' | 'xs' }) {
   const { label, icon: Icon, className } = STATUS[status];
   return (
-    <span className={cn('inline-flex items-center gap-1 text-sm font-medium', className)}>
-      <Icon className="size-3.5" aria-hidden />
+    <span
+      className={cn('inline-flex items-center gap-1 font-medium', size === 'xs' ? 'text-xs' : 'text-sm', className)}
+    >
+      <Icon className={size === 'xs' ? 'size-3' : 'size-3.5'} aria-hidden />
       {label}
     </span>
   );

@@ -1,13 +1,12 @@
 import { useGSAP } from '@gsap/react';
 import { gsap } from 'gsap';
 import { Flip } from 'gsap/Flip';
-import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { useRef } from 'react';
 
-gsap.registerPlugin(useGSAP, Flip, ScrollTrigger);
+gsap.registerPlugin(useGSAP, Flip);
 gsap.defaults({ ease: 'power2.out', duration: 0.5 });
 
-export { Flip, gsap, ScrollTrigger, useGSAP };
+export { Flip, gsap, useGSAP };
 
 /** Every animation checks this first. Environments without matchMedia (tests) also get no motion. */
 export const prefersMotion = () =>

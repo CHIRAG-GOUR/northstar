@@ -1,22 +1,9 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DataQualityReport, ServiceInfo } from '@shared/types';
 import App from '@/App';
 import { summary } from './fixtures';
-
-// jsdom has no matchMedia; GSAP's ScrollTrigger needs one at import. Report reduced motion so nothing animates.
-vi.hoisted(() => {
-  window.matchMedia = (media: string) =>
-    ({
-      matches: media.includes('reduce') && !media.includes('no-preference'),
-      media,
-      addEventListener() {},
-      removeEventListener() {},
-      addListener() {},
-      removeListener() {},
-    }) as unknown as MediaQueryList;
-});
 
 const services: ServiceInfo[] = summary().rows.map((r) => ({ id: r.service, region: r.region, observedDays: 30 }));
 const quality: DataQualityReport = {
@@ -43,6 +30,15 @@ const summaryCalls = () => fetchMock.mock.calls.map(([p]) => p).filter((p) => p.
 
 beforeEach(() => {
   vi.stubGlobal('fetch', fetchMock);
+  vi.stubGlobal('scrollTo', vi.fn()); // jsdom has no layout to scroll
+  // Node 25's built-in localStorage shadows jsdom's and is unusable without a file; use an in-memory one.
+  const store = new Map<string, string>();
+  vi.stubGlobal('localStorage', {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => void store.set(k, v),
+    clear: () => store.clear(),
+  });
+  localStorage.setItem('northstar.tour.v1', 'done');
   // Recharts measures its container; jsdom has no layout.
   vi.stubGlobal(
     'ResizeObserver',
@@ -77,5 +73,35 @@ describe('App', () => {
     render(<App />);
     await waitFor(() => expect(summaryCalls()).toEqual(['/api/usage/summary']));
     expect(window.location.search).toBe('');
+  });
+
+  it('moves between pages from the navigation and keeps the filters in the link', async () => {
+    window.history.replaceState(null, '', '/?service=search');
+    render(<App />);
+    const [nav] = await screen.findAllByRole('navigation', { name: 'Pages' });
+    fireEvent.click(within(nav!).getByRole('link', { name: 'Insights' }));
+    expect(screen.getByRole('heading', { level: 1, name: 'Insights' })).toBeTruthy();
+    expect(window.location.pathname + window.location.search).toBe('/insights?service=search');
+    expect(within(nav!).getByRole('link', { name: 'Insights' }).getAttribute('aria-current')).toBe('page');
+  });
+
+  it('shows the tour once to a first-time visitor, and Skip remembers it', async () => {
+    localStorage.clear();
+    window.history.replaceState(null, '', '/');
+    const first = render(<App />);
+    expect(await screen.findByRole('dialog', { name: 'Welcome to NorthStar' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    expect(screen.getByRole('dialog', { name: 'Four pages' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Skip tour' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(localStorage.getItem('northstar.tour.v1')).toBe('done');
+
+    first.unmount();
+    render(<App />);
+    await waitFor(() => expect(summaryCalls().length).toBeGreaterThan(1));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    // It can still be replayed on demand.
+    fireEvent.click(screen.getByRole('button', { name: /Tour/ }));
+    expect(screen.getByRole('dialog', { name: 'Welcome to NorthStar' })).toBeTruthy();
   });
 });
