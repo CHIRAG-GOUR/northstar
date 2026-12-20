@@ -1,12 +1,24 @@
-import { useState } from 'react';
-import { CartesianGrid, Line, LineChart, ReferenceArea, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { useId, useState } from 'react';
+import {
+  Area,
+  CartesianGrid,
+  ComposedChart,
+  ReferenceArea,
+  ReferenceLine,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
 import type { DailyPoint, Summary } from '@shared/types';
 import { Skeleton } from '@/components/common';
 import { Card } from '@/components/ui/card';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { fmt, formatDay } from '@/lib/format';
+import { prefersMotion } from '@/lib/motion';
+import { bandOf, hasBand, normalOf, onsetMarks, outsideDot, OutsideDotIcon, type ChartMetric } from './chartMarks';
 
-type MetricKey = 'requests' | 'errorRate' | 'cost' | 'p95_ms';
+type MetricKey = ChartMetric;
 
 const METRICS: Record<
   MetricKey,
@@ -35,6 +47,7 @@ function ChartTooltip({
   const point = payload?.[0]?.payload;
   if (!active || !point) return null;
   const value = point[metric];
+  const normal = normalOf(point, metric);
   return (
     <div className="bg-popover text-popover-foreground rounded-md border px-3 py-2 text-xs shadow-md">
       <div className="font-medium">{formatDay(point.date, true)}</div>
@@ -42,6 +55,12 @@ function ChartTooltip({
         <span className="text-muted-foreground">{METRICS[metric].label}</span>
         <span className="font-semibold tabular">{METRICS[metric].format(value)}</span>
       </div>
+      {normal && (
+        <div className="text-muted-foreground mt-0.5 tabular">
+          Normal {METRICS[metric].format(normal.low)} – {METRICS[metric].format(normal.high)}
+          {normal.outside && <div className="text-warning-text font-medium">Outside its normal range</div>}
+        </div>
+      )}
       {point.missing.length > 0 ? (
         <div className="text-warning-text mt-1 max-w-56">
           Not plotted: {point.missing.join(', ')} did not report this day, so a total would be misleading.
@@ -55,6 +74,7 @@ function ChartTooltip({
 
 export function TrendChart({ summary }: { summary: Summary | undefined }) {
   const [selected, setSelected] = useState<MetricKey>('requests');
+  const fillId = `trend-fill${useId().replace(/[^\w-]/g, '')}`;
   if (!summary) return <Skeleton className="h-[380px]" />;
 
   const single = summary.services.length === 1;
@@ -64,6 +84,9 @@ export function TrendChart({ summary }: { summary: Summary | undefined }) {
   const gaps = summary.daily.filter((d) => d[metric] === null);
   const window = summary.comparison?.current;
   const scope = single ? summary.services[0] : `all ${summary.services.length} services`;
+  const band = hasBand(summary.daily, metric);
+  const marks = onsetMarks(summary.onsets, metric, summary.period.from, single);
+  const animate = prefersMotion();
 
   return (
     <Card className="gap-0 p-5 shadow-xs">
@@ -98,7 +121,13 @@ export function TrendChart({ summary }: { summary: Summary | undefined }) {
         aria-label={`Line chart of daily ${config.label.toLowerCase()} for ${scope}, ${summary.period.from} to ${summary.period.to}. Exact values are in the data table below.`}
       >
         <ResponsiveContainer width="100%" height="100%">
-          <LineChart data={summary.daily} margin={{ top: 8, right: 12, bottom: 0, left: 4 }}>
+          <ComposedChart data={summary.daily} margin={{ top: 20, right: 12, bottom: 0, left: 4 }}>
+            <defs>
+              <linearGradient id={fillId} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" style={{ stopColor: 'var(--chart-1)', stopOpacity: 0.16 }} />
+                <stop offset="100%" style={{ stopColor: 'var(--chart-1)', stopOpacity: 0 }} />
+              </linearGradient>
+            </defs>
             <CartesianGrid stroke="var(--grid)" vertical={false} />
             {window && window.from >= summary.period.from && (
               <ReferenceArea x1={window.from} x2={window.to} fill="var(--brand)" fillOpacity={0.06} />
@@ -120,23 +149,57 @@ export function TrendChart({ summary }: { summary: Summary | undefined }) {
               domain={[0, 'auto']}
             />
             <Tooltip content={<ChartTooltip metric={metric} />} cursor={{ stroke: 'var(--axis)' }} />
-            <Line
+            {band && (
+              <Area
+                key={`band-${metric}`}
+                dataKey={bandOf(metric)}
+                tooltipType="none"
+                type="monotone"
+                stroke="none"
+                fill="var(--foreground)"
+                fillOpacity={0.06}
+                connectNulls={false}
+                activeDot={false}
+                isAnimationActive={animate}
+                animationDuration={500}
+              />
+            )}
+            {marks.map((m) => (
+              <ReferenceLine
+                key={m.date}
+                x={m.date}
+                stroke="var(--foreground)"
+                strokeOpacity={0.45}
+                strokeDasharray="3 3"
+                label={{ value: m.label, position: 'insideTopRight', fontSize: 11, fill: 'var(--foreground)' }}
+              />
+            ))}
+            <Area
+              key={metric}
               type="monotone"
               dataKey={metric}
               stroke="var(--chart-1)"
               strokeWidth={2}
-              dot={false}
+              fill={`url(#${fillId})`}
+              dot={outsideDot(metric)}
               activeDot={{ r: 4, stroke: 'var(--card)', strokeWidth: 2 }}
               connectNulls={false}
-              isAnimationActive={false}
+              isAnimationActive={animate}
+              animationDuration={700}
+              animationEasing="ease-out"
             />
-          </LineChart>
+          </ComposedChart>
         </ResponsiveContainer>
       </div>
 
       <div className="text-muted-foreground mt-3 flex flex-wrap items-center justify-between gap-2 text-xs">
         <span>
-          {window && 'Shaded: last 7 days, compared with the 7 before. '}
+          {window && 'Tinted: last 7 days, compared with the 7 before. '}
+          {band && (
+            <>
+              Grey band: normal daily range, from up to 14 earlier comparable days. <OutsideDotIcon /> outside it.{' '}
+            </>
+          )}
           {gaps.length > 0
             ? `Gap${gaps.length > 1 ? 's' : ''}: ${gaps
                 .map(

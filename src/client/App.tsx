@@ -9,19 +9,26 @@ import {
   Loader2,
   TrendingUp,
 } from 'lucide-react';
-import { useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import type { DataQualityReport, ServiceInfo, Summary } from '@shared/types';
-import { ErrorState, SectionHeading } from '@/components/common';
+import { ErrorState, SectionHeading, Skeleton } from '@/components/common';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { DataQualityPanel } from '@/features/DataQualityPanel';
 import { FilterBar } from '@/features/FilterBar';
 import { InsightsPanel } from '@/features/InsightsPanel';
 import { KpiCards } from '@/features/KpiCards';
-import { ServiceDetailSheet } from '@/features/ServiceDetailSheet';
 import { ServiceTable } from '@/features/ServiceTable';
-import { TrendChart } from '@/features/TrendChart';
 import { toQuery, useApi, type Filters } from '@/lib/api';
 import { formatRange } from '@/lib/format';
+import { gsap, prefersMotion, ScrollTrigger, useGSAP } from '@/lib/motion';
+import { readViewState, writeViewState } from '@/lib/url';
+import { cn } from '@/lib/utils';
+
+// Recharts only loads with the chart and the detail panel, so the KPIs and table paint first.
+const TrendChart = lazy(() => import('@/features/TrendChart').then((m) => ({ default: m.TrendChart })));
+const ServiceDetailSheet = lazy(() =>
+  import('@/features/ServiceDetailSheet').then((m) => ({ default: m.ServiceDetailSheet })),
+);
 
 const NO_FILTERS: Filters = { service: null, from: null, to: null };
 
@@ -47,9 +54,46 @@ function Logo() {
 }
 
 export default function App() {
-  const [filters, setFilters] = useState<Filters>(NO_FILTERS);
-  const [search, setSearch] = useState('');
-  const [openService, setOpenService] = useState<string | null>(null);
+  const [initial] = useState(() => readViewState(window.location.search));
+  const [filters, setFilters] = useState<Filters>(initial.filters);
+  const [search, setSearch] = useState(initial.q);
+  const [openService, setOpenService] = useState<string | null>(initial.open);
+  const [activeSection, setActiveSection] = useState(NAV[0]!.href);
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  // The address bar always holds the current view, so a link reproduces it.
+  useEffect(() => {
+    const url = `${window.location.pathname}${writeViewState({ filters, q: search, open: openService })}${window.location.hash}`;
+    window.history.replaceState(null, '', url);
+  }, [filters, search, openService]);
+
+  // Sidebar highlights the section crossing the upper middle of the screen.
+  useEffect(() => {
+    if (typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const hit = entries.find((e) => e.isIntersecting);
+        if (hit) setActiveSection(`#${hit.target.getAttribute('aria-labelledby')}`);
+      },
+      { rootMargin: '-35% 0px -60% 0px' },
+    );
+    rootRef.current?.querySelectorAll('section[aria-labelledby]').forEach((el) => observer.observe(el));
+    return () => observer.disconnect();
+  }, []);
+
+  useGSAP(
+    () => {
+      if (!prefersMotion()) return;
+      gsap.from('[data-intro]', { y: -6, autoAlpha: 0, duration: 0.5, stagger: 0.05 });
+      gsap.set('[data-reveal]', { autoAlpha: 0, y: 18 });
+      ScrollTrigger.batch('[data-reveal]', {
+        start: 'top 92%',
+        once: true,
+        onEnter: (els) => gsap.to(els, { autoAlpha: 1, y: 0, duration: 0.6, stagger: 0.08, ease: 'power3.out' }),
+      });
+    },
+    { scope: rootRef },
+  );
 
   const query = toQuery(filters);
   const summary = useApi<Summary>(`/api/usage/summary${query}`);
@@ -59,6 +103,11 @@ export default function App() {
   const coverage = quality.data?.coverage;
   const data = summary.data;
   const period = data?.period ?? coverage;
+  // Content above a section changes height when data arrives; trigger positions must follow.
+  useEffect(() => {
+    if (prefersMotion()) ScrollTrigger.refresh();
+  }, [data, quality.data]);
+
   const canReset = filters.service !== null || filters.from !== null || filters.to !== null || search !== '';
   const openRow = data?.rows.find((r) => r.service === openService);
 
@@ -70,7 +119,7 @@ export default function App() {
 
   return (
     <TooltipProvider delayDuration={150}>
-      <div className="min-h-screen lg:grid lg:grid-cols-[232px_1fr]">
+      <div ref={rootRef} className="min-h-screen lg:grid lg:grid-cols-[232px_1fr]">
         <aside className="bg-card sticky top-0 hidden h-screen flex-col border-r p-5 lg:flex">
           <Logo />
           <nav aria-label="Sections" className="mt-8 space-y-0.5">
@@ -78,7 +127,12 @@ export default function App() {
               <a
                 key={href}
                 href={href}
-                className="text-muted-foreground hover:bg-muted hover:text-foreground flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-sm font-medium"
+                aria-current={activeSection === href ? 'location' : undefined}
+                className={cn(
+                  'text-muted-foreground hover:bg-muted hover:text-foreground relative flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-sm font-medium transition-colors',
+                  'aria-[current=location]:bg-muted aria-[current=location]:text-foreground',
+                  'before:bg-brand before:absolute before:inset-y-1.5 before:left-0 before:w-0.5 before:rounded-full before:opacity-0 before:transition-opacity aria-[current=location]:before:opacity-100',
+                )}
               >
                 <Icon className="size-4" aria-hidden />
                 {label}
@@ -114,7 +168,7 @@ export default function App() {
         <div className="min-w-0">
           <header className="bg-background/90 top-0 z-20 border-b backdrop-blur lg:sticky">
             <div className="mx-auto max-w-[1400px] space-y-4 px-4 py-4 sm:px-6 lg:px-8">
-              <div className="flex flex-wrap items-center justify-between gap-3">
+              <div data-intro className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-4">
                   <div className="lg:hidden">
                     <Logo />
@@ -140,21 +194,23 @@ export default function App() {
                   <span className="text-muted-foreground text-xs">Demo data from a static file, not live</span>
                 </div>
               </div>
-              <FilterBar
-                filters={filters}
-                services={services.data ?? []}
-                coverage={coverage}
-                onChange={update}
-                onReset={reset}
-                canReset={canReset}
-              />
+              <div data-intro>
+                <FilterBar
+                  filters={filters}
+                  services={services.data ?? []}
+                  coverage={coverage}
+                  onChange={update}
+                  onReset={reset}
+                  canReset={canReset}
+                />
+              </div>
             </div>
           </header>
 
           <main className="mx-auto max-w-[1400px] space-y-10 px-4 py-6 sm:px-6 lg:px-8">
             {summary.error && !summary.loading && <ErrorState message={summary.error} onRetry={summary.retry} />}
 
-            <section aria-labelledby="overview" className="scroll-mt-48 space-y-4">
+            <section data-reveal aria-labelledby="overview" className="scroll-mt-48 space-y-4">
               <SectionHeading
                 id="overview"
                 title="Overview"
@@ -163,7 +219,7 @@ export default function App() {
               <KpiCards summary={data} coverageFrom={coverage?.from} />
             </section>
 
-            <section aria-labelledby="trends" className="scroll-mt-48 space-y-4">
+            <section data-reveal aria-labelledby="trends" className="scroll-mt-48 space-y-4">
               <SectionHeading
                 id="trends"
                 title="Trends & insights"
@@ -171,13 +227,15 @@ export default function App() {
               />
               <div className="grid gap-4 xl:grid-cols-3">
                 <div className="xl:col-span-2">
-                  <TrendChart summary={data} />
+                  <Suspense fallback={<Skeleton className="h-[380px]" />}>
+                    <TrendChart summary={data} />
+                  </Suspense>
                 </div>
                 <InsightsPanel summary={data} onOpenService={setOpenService} />
               </div>
             </section>
 
-            <section aria-labelledby="services" className="scroll-mt-48 space-y-4">
+            <section data-reveal aria-labelledby="services" className="scroll-mt-48 space-y-4">
               <SectionHeading
                 id="services"
                 title="Services"
@@ -186,7 +244,7 @@ export default function App() {
               <ServiceTable summary={data} search={search} onSearch={setSearch} onOpenService={setOpenService} />
             </section>
 
-            <section aria-labelledby="quality" className="scroll-mt-48 space-y-4">
+            <section data-reveal aria-labelledby="quality" className="scroll-mt-48 space-y-4">
               <SectionHeading
                 id="quality"
                 title="Data quality"
@@ -195,7 +253,10 @@ export default function App() {
               <DataQualityPanel report={quality.data} error={quality.error} onRetry={quality.retry} />
             </section>
 
-            <footer className="text-muted-foreground flex flex-wrap items-center gap-x-4 gap-y-2 border-t pt-6 pb-4 text-xs">
+            <footer
+              data-reveal
+              className="text-muted-foreground flex flex-wrap items-center gap-x-4 gap-y-2 border-t pt-6 pb-4 text-xs"
+            >
               <span className="text-foreground flex items-center gap-1.5 font-medium">
                 <FileJson className="size-3.5" aria-hidden /> This view in the API:
               </span>
@@ -218,17 +279,19 @@ export default function App() {
         </div>
       </div>
 
-      <ServiceDetailSheet
-        serviceId={openService}
-        status={openRow?.status}
-        from={filters.from}
-        to={filters.to}
-        onClose={() => setOpenService(null)}
-        onFocus={(id) => {
-          update({ service: id });
-          setOpenService(null);
-        }}
-      />
+      <Suspense fallback={null}>
+        <ServiceDetailSheet
+          serviceId={openService}
+          status={openRow?.status}
+          from={filters.from}
+          to={filters.to}
+          onClose={() => setOpenService(null)}
+          onFocus={(id) => {
+            update({ service: id });
+            setOpenService(null);
+          }}
+        />
+      </Suspense>
     </TooltipProvider>
   );
 }

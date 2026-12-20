@@ -4,6 +4,7 @@ import type { Summary } from '@shared/types';
 import { Delta, InfoTip, Skeleton } from '@/components/common';
 import { Card } from '@/components/ui/card';
 import { fmt, formatDay, relativeChange, signed } from '@/lib/format';
+import { AnimatedNumber } from '@/lib/motion';
 
 function Kpi({
   label,
@@ -14,12 +15,12 @@ function Kpi({
 }: {
   label: string;
   definition: ReactNode;
-  value: string;
+  value: ReactNode;
   sub: ReactNode;
   delta: ReactNode;
 }) {
   return (
-    <Card className="gap-0 px-5 py-4 shadow-xs">
+    <Card className="gap-0 px-5 py-4 shadow-xs transition-shadow hover:shadow-sm">
       <div className="text-muted-foreground flex items-center gap-1.5 text-sm font-medium">
         {label}
         <InfoTip label={`How ${label.toLowerCase()} is calculated`}>{definition}</InfoTip>
@@ -86,7 +87,7 @@ export function KpiCards({
             day, so a missing day is not counted as a drop.
           </>
         }
-        value={fmt.compact(totals.requests)}
+        value={<AnimatedNumber value={totals.requests} format={fmt.compact} />}
         sub={
           <>
             {fmt.compact(totals.requests / period.days)} per day over {period.days} days
@@ -103,7 +104,7 @@ export function KpiCards({
             change is in percentage points (pp).
           </>
         }
-        value={fmt.rate(totals.errorRate)}
+        value={<AnimatedNumber value={totals.errorRate} format={(n) => fmt.rate(n)} />}
         sub={<>{fmt.compact(totals.errors)} failed requests</>}
         delta={c ? <WeekDelta {...signed(errorDelta, ' pp', 2)} upIsBad /> : noComparison}
       />
@@ -115,7 +116,7 @@ export function KpiCards({
             $0. Cost per 1K requests uses only days with a valid cost.
           </>
         }
-        value={fmt.usd(totals.cost)}
+        value={<AnimatedNumber value={totals.cost} format={fmt.usd} />}
         sub={
           <>
             {fmt.usdCents(totals.costPer1kRequests)} per 1K requests
@@ -129,17 +130,16 @@ export function KpiCards({
         definition={
           <>
             Services where an alert rule fired: error rate or p95 latency up sharply, or traffic dropping, comparing the
-            last 7 days with the 7 before. See Insights for the rules.
+            last 7 days with the 7 before; or a metric outside its normal daily range for 2+ days in the last week. See
+            Insights for the rules.
           </>
         }
         value={`${flagged.length} of ${rows.length}`}
         sub={
           flagged.length > 0 ? (
             <span className="text-foreground font-medium">{flagged.map((r) => r.service).join(', ')}</span>
-          ) : c ? (
-            'No alert rule fired'
           ) : (
-            'Alert rules need two full weeks'
+            'No alert rule fired'
           )
         }
         delta={

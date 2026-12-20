@@ -82,6 +82,22 @@ export interface Comparison {
   medianP95: Change | null;
 }
 
+/** A day's value checked against the normal range built from the service's own recent history. */
+export interface NormalRange {
+  low: number;
+  high: number;
+  outside: boolean;
+}
+
+/** A run of 2+ consecutive days outside the normal range, for chart markers. */
+export interface Onset {
+  service: string;
+  metric: AnomalyMetric;
+  direction: 'up' | 'down';
+  from: string;
+  to: string;
+}
+
 export interface DailyPoint {
   date: string;
   /** Aggregates are null when a selected service did not report that day, so a partial sum never looks like a real dip. */
@@ -94,13 +110,23 @@ export interface DailyPoint {
   reported: number;
   expected: number;
   missing: string[];
+  /** Only when exactly one service is selected. */
+  normal?: Partial<Record<AnomalyMetric, NormalRange>>;
 }
+
+/** Metrics checked day by day against their own normal range. */
+export type AnomalyMetric = 'requests' | 'errorRate' | 'p95_ms';
 
 export type Severity = 'critical' | 'warning' | 'info';
 export type ServiceStatus = 'investigate' | 'watch' | 'healthy';
 
 export type InsightKind =
-  'error_rate_increase' | 'latency_regression' | 'traffic_drop' | 'traffic_surge' | 'data_quality';
+  | 'error_rate_increase'
+  | 'latency_regression'
+  | 'traffic_drop'
+  | 'traffic_surge'
+  | 'sustained_anomaly'
+  | 'data_quality';
 
 export interface Insight {
   id: string;
@@ -114,6 +140,8 @@ export interface Insight {
   rule: string;
   /** Why it deserves attention. */
   why: string;
+  /** First day the daily values left their normal range, when daily detection backs this insight up. */
+  since?: string;
 }
 
 export interface ServiceRow {
@@ -127,6 +155,8 @@ export interface ServiceRow {
   comparison: Comparison | null;
   status: ServiceStatus;
   issueCount: number;
+  /** First day of an ongoing alert-worthy change, from daily detection. */
+  since: string | null;
   /** Daily requests for the sparkline; null where the service did not report. */
   trend: (number | null)[];
 }
@@ -139,6 +169,7 @@ export interface Summary {
   daily: DailyPoint[];
   rows: ServiceRow[];
   insights: Insight[];
+  onsets: Onset[];
 }
 
 export interface ServiceDetail {
@@ -148,6 +179,7 @@ export interface ServiceDetail {
   comparison: Comparison | null;
   daily: DailyPoint[];
   insights: Insight[];
+  onsets: Onset[];
   issues: DataQualityIssue[];
 }
 

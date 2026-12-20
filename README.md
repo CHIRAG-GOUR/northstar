@@ -37,11 +37,13 @@ There is no environment configuration. `PORT` is optional, and the app needs no 
 ## Features
 
 - **Filters:** service, date range (the from/to inputs or 30/14/7-day presets) and reset. Every number, chart, table row and insight comes from the same filtered API response, so the sections cannot disagree.
+- **Shareable views:** the filters, the table search and the open service are kept in the URL (`?service=search&to=2026-10-22&open=search`), so a link reopens the same view.
 - **Overview:** four KPIs, each with a definition (the ⓘ icon) and a week-over-week change.
-- **Trend chart:** daily requests, error rate, cost or p95 latency. Days with incomplete data are gaps, never partial totals. The comparison window is shaded. A data table is available below the chart.
-- **What needs attention:** alerts with the numbers behind them, plus a "How this was calculated" section showing the rule and why it matters.
-- **Services table:** sortable and searchable by name or region. Shows share of traffic, a 30-day sparkline, and week-over-week change in requests, error rate and p95.
-- **Service detail:** click a service to see a prior-week vs last-week comparison table, daily charts, its findings and the source records behind its data notes. A button filters the whole dashboard to that service.
+- **Trend chart:** daily requests, error rate, cost or p95 latency. Days with incomplete data are gaps, never partial totals. The comparison window is tinted. With one service selected, a grey band shows each day's **normal range**, days outside it get a marker, and a dashed line marks **where a regression started** ("Outside normal from Oct 21"). A data table is available below the chart.
+- **What needs attention:** alerts with the numbers behind them, when the change started, and a "How this was calculated" section showing the rule and why it matters.
+- **Services table:** sortable and searchable by name or region. Shows status (with "since Oct 21" when a change is ongoing), share of traffic, a 30-day sparkline, and week-over-week change in requests, error rate and p95.
+- **Service detail:** click a service to see a prior-week vs last-week comparison table, daily charts with the same normal bands and markers, its findings and the source records behind its data notes. A button filters the whole dashboard to that service.
+- **Motion:** GSAP animates what changed, not decoration: KPI numbers count to their new value, re-sorted rows glide to their new place (Flip), share bars and sparklines draw in, sections reveal on scroll, and the sidebar follows the section on screen. Everything is skipped when the OS asks for reduced motion.
 - **Data quality:** counts, cleaning decisions and every issue, with the original source record.
 
 ## How it works, end to end
@@ -70,7 +72,8 @@ Every endpoint starts by turning the query string into a **filter**: a list of s
 
 - **`metrics.ts`** computes totals (Σ requests, Σ errors, weighted error rate, cost over valid days) and a **daily series**. A day where a selected service didn't report gets `null` instead of a partial sum, so the chart shows a gap rather than a fake dip.
 - **Week-over-week** takes the 7 days ending at the filter's end date and the 7 days before. Per-day averages divide by _observed_ days, so a missing day doesn't read as a drop in traffic. If there aren't 14 days of history, the comparison is `null` and the UI says why.
-- **`insights.ts`** runs each rule per service over those two weeks (error rate, p95, traffic) and adds a data-quality note when a service has issues in the period. The worst severity sets the service's status: _Investigate_, _Watch_ or _Healthy_.
+- **`anomalies.ts`** checks every day of every service against that service's own recent normal range (see [Insight rules](#insight-rules)) and finds runs of 2+ days outside it. This catches a change within two days instead of a week, and the onset date travels with the alert.
+- **`insights.ts`** runs each week-over-week rule per service (error rate, p95, traffic), then merges in the daily runs: a run that matches a weekly alert adds its start date ("since Oct 21"); a run with no weekly alert yet becomes an early warning. It also adds a data-quality note when a service has issues in the period. The worst severity sets the service's status: _Investigate_, _Watch_ or _Healthy_.
 - **`dashboard.ts`** combines these into the response for each endpoint. Because every endpoint goes through the same functions with the same filter, the KPI cards, chart, table and insights can't disagree with each other.
 
 ### 3. The API (`src/server/app.ts`, `routes.ts`, `middleware/errors.ts`)
@@ -100,6 +103,8 @@ Each section in `features/` receives the summary and only formats it. None of th
 
 Search and sorting only reorder rows that are already loaded, so they run in the browser without another request.
 
+`lib/url.ts` reads the view from the address bar on load (dropping malformed values; the API checks the rest) and `App.tsx` writes it back with `history.replaceState` on every change. `lib/motion.tsx` registers GSAP once and exports `prefersMotion()`, which every animation checks first. The trend chart and detail panel are lazy-loaded, so Recharts (about 120 kB gzipped) downloads after the KPIs and table are on screen.
+
 ## Architecture
 
 ```
@@ -114,11 +119,15 @@ src/server/
   services/
     cleaning.ts              Raw JSON → clean records + list of issues (pure)
     metrics.ts               Totals, daily series, week-over-week windows (pure)
+    anomalies.ts             Daily normal ranges and runs outside them (pure)
     insights.ts              Alert rules and thresholds (pure)
     dashboard.ts             Combines the above for each endpoint
 src/shared/                  Response types and date helpers used by both sides
 src/client/                  React app (features/ = one file per dashboard section)
-tests/unit, tests/integration
+  lib/url.ts                 View state <-> URL query
+  lib/motion.tsx             GSAP setup, reduced-motion check, animated numbers
+tests/unit, tests/integration, tests/ui
+.github/workflows/ci.yml     Typecheck, lint, tests, build and format check on every push and PR
 ```
 
 Decisions behind this layout:
@@ -129,17 +138,21 @@ Decisions behind this layout:
 
 ## Engineering decisions and trade-offs
 
-| Decision                                                                            | Why                                                                                         | Trade-off                                                                             |
-| ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| Exclude the conflicting `Payments-API` row instead of relabelling it as web-gateway | The evidence points to web-gateway, but relabelling would be a guess shown as fact          | web-gateway shows a gap on Oct 19 instead of a probably-correct value                 |
-| Missing values stay `null`; no imputation                                           | A filled-in or zero value looks like a real measurement                                     | Totals are sums of what was reported, and the KPI cards say how many days are missing |
-| Compare whole weeks (last 7 vs previous 7)                                          | Weekend traffic is ~40% lower; any other window mixes weekdays unevenly                     | Reacts slower than a daily comparison (see improvements)                              |
-| p95 only per service                                                                | Percentiles can't be added or averaged across services                                      | No "overall latency" number on the overview                                           |
-| Error rate = Σ errors ÷ Σ requests                                                  | Weights busy services and days correctly; a mean of daily rates would overweight quiet days | None for this data                                                                    |
-| Fixed, documented thresholds                                                        | Easy to read, test and explain                                                              | Not tuned to each service's normal variation                                          |
-| Metrics on the server, one summary endpoint for the page                            | One source of truth; one request per filter change                                          | The client can't recalculate without the API (fine for this size)                     |
-| Clean once per process, in memory                                                   | 241 rows; no reason for a database                                                          | A real deployment would need a data store and refresh                                 |
-| Status shown as icon + text, not colour alone                                       | Readable for colour-blind users and in print                                                | —                                                                                     |
+| Decision                                                                            | Why                                                                                         | Trade-off                                                                               |
+| ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| Exclude the conflicting `Payments-API` row instead of relabelling it as web-gateway | The evidence points to web-gateway, but relabelling would be a guess shown as fact          | web-gateway shows a gap on Oct 19 instead of a probably-correct value                   |
+| Missing values stay `null`; no imputation                                           | A filled-in or zero value looks like a real measurement                                     | Totals are sums of what was reported, and the KPI cards say how many days are missing   |
+| Compare whole weeks (last 7 vs previous 7)                                          | Weekend traffic is ~40% lower; any other window mixes weekdays unevenly                     | Reacts a week late, so a daily check runs alongside it                                  |
+| Daily check: median ± 3.5 × MAD of the last 14 comparable days                      | Robust to the odd spike; scales to each service's own noise instead of one global threshold | Needs about a week of history before it can judge a day                                 |
+| Days already flagged are left out of later baselines                                | Otherwise a sustained incident becomes the new "normal" after a few days                    | After a real, permanent change the band stays at the old level until history catches up |
+| Requests compare weekdays with weekdays, weekends with weekends                     | Only four weeks of data: too few same-weekday points for a robust baseline                  | Ignores smaller differences between individual weekdays                                 |
+| Lazy-load the chart and detail panel                                                | Recharts is the largest dependency; the KPIs and table don't need it                        | The chart appears a moment after the rest of the page                                   |
+| p95 only per service                                                                | Percentiles can't be added or averaged across services                                      | No "overall latency" number on the overview                                             |
+| Error rate = Σ errors ÷ Σ requests                                                  | Weights busy services and days correctly; a mean of daily rates would overweight quiet days | None for this data                                                                      |
+| Fixed, documented thresholds for the weekly rules                                   | Easy to read, test and explain                                                              | Not tuned per service (the daily check covers that)                                     |
+| Metrics on the server, one summary endpoint for the page                            | One source of truth; one request per filter change                                          | The client can't recalculate without the API (fine for this size)                       |
+| Clean once per process, in memory                                                   | 241 rows; no reason for a database                                                          | A real deployment would need a data store and refresh                                   |
+| Status shown as icon + text, not colour alone                                       | Readable for colour-blind users and in print                                                | —                                                                                       |
 
 ## API
 
@@ -147,15 +160,15 @@ All responses are JSON. Success: `{ "data": ... }`. Errors: `{ "error": { "code"
 
 Common query parameters: `service` (a service id, case-insensitive), `from` and `to` (`YYYY-MM-DD`, inclusive). Dates outside the data's coverage are clamped to Oct 1–30.
 
-| Endpoint                         | Returns                                                                          |
-| -------------------------------- | -------------------------------------------------------------------------------- |
-| `GET /api/health`                | Status and data coverage                                                         |
-| `GET /api/services`              | Service ids, region, days reported                                               |
-| `GET /api/services/:id?from&to`  | Detail for one service: totals, comparison, daily series, insights, issues       |
-| `GET /api/usage?service&from&to` | Cleaned daily records                                                            |
-| `GET /api/usage/summary?…`       | Everything the dashboard shows for a filter (KPIs, daily series, rows, insights) |
-| `GET /api/insights?…`            | Insights only                                                                    |
-| `GET /api/data-quality`          | Cleaning summary and every issue found                                           |
+| Endpoint                         | Returns                                                                                  |
+| -------------------------------- | ---------------------------------------------------------------------------------------- |
+| `GET /api/health`                | Status and data coverage                                                                 |
+| `GET /api/services`              | Service ids, region, days reported                                                       |
+| `GET /api/services/:id?from&to`  | Detail for one service: totals, comparison, daily series, insights, issues               |
+| `GET /api/usage?service&from&to` | Cleaned daily records                                                                    |
+| `GET /api/usage/summary?…`       | Everything the dashboard shows for a filter (KPIs, daily series, rows, insights, onsets) |
+| `GET /api/insights?…`            | Insights only                                                                            |
+| `GET /api/data-quality`          | Cleaning summary and every issue found                                                   |
 
 Examples (real output, trimmed):
 
@@ -226,19 +239,32 @@ Deterministic and documented in `src/server/services/insights.ts`. Each one comp
 
 A rule only runs when each week has at least 5 observed days. With 7 points per side these are **operational thresholds, not significance tests**, and the UI doesn't claim otherwise. On this dataset, only `search` fires (both rules critical). Every other service is within thresholds.
 
+### Daily normal ranges (`src/server/services/anomalies.ts`)
+
+The weekly rules react a week late. A second check looks at each day:
+
+- **Baseline:** the service's previous 14 comparable days (within the last 28). For requests, weekdays are compared with weekdays and weekends with weekends; error rate and p95 don't follow the weekly pattern, so all days count. Days that were themselves outside the range are left out, so an ongoing incident never becomes the baseline.
+- **Normal range:** median ± 3.5 × MAD (scaled to match a standard deviation, with a floor of 1% of the median so a perfectly flat history doesn't flag tiny moves). A day must also differ from the median by at least 25%, which keeps small but statistically unusual moves quiet.
+- **Minimum history:** 3 comparable days for requests, 8 for error rate and p95. Before that, a day isn't judged and the chart shows no band.
+- **Alert:** 2 or more consecutive days outside the range in the same direction, ending within the last 7 days of the period. A single odd day is marked on the chart but never raises an alert. When a weekly rule fired for the same metric, the run only adds its start date to that alert. Otherwise it becomes a warning on its own (information for a traffic surge; falling error rate or latency is not alerted).
+
+On this dataset: `search` error rate and p95 leave their range on **Oct 21** and stay outside through Oct 30. With the period ending **Oct 22**, two days in, the dashboard already shows two warnings for `search`, before either weekly rule fires. Every other service stays within its range, apart from one single-day error-rate blip for `search` on Oct 13, which is marked but not alerted.
+
 ## Tests
 
 ```bash
 npm test
 ```
 
-45 tests across 5 files:
+63 tests across 9 files. CI (`.github/workflows/ci.yml`) runs `npm run check` (typecheck, lint, all tests, build) and a Prettier check on every push to `main` and every pull request.
 
 - `tests/unit/cleaning.test.ts`: the real file (241 → 239 records, exactly the 7 issues above, source not mutated, the `Payments-API` row not merged, negative cost removed but the day kept). Also edge cases: duplicates, name normalization, conflicts, zero vs missing, impossible dates, gaps.
 - `tests/unit/metrics.test.ts`: service and date filtering, weighted error rate, cost with invalid days, gaps in daily series, week windows, and missing days not counting as drops.
 - `tests/unit/insights.test.ts`: each rule fires and stays quiet correctly, the minimum-data guard, and `search` as the only deteriorating service.
 - `tests/integration/api.test.ts` (Supertest): endpoints, filtering, summary totals matching raw records, 400/404 cases, and a 500 that leaks no internal details.
 - `tests/unit/format.test.ts`: signed change formatting (no "-0.00").
+- `tests/unit/anomalies.test.ts`: a stable series stays quiet, a step change is flagged from its first day and stays flagged, a normal weekend dip isn't an anomaly, too little history isn't judged, a one-day spike makes no run; on the real file, `search`'s runs start Oct 21, the early warning appears at Oct 22, and nothing fires at Oct 20.
+- `tests/ui/*.test.tsx` (Testing Library, jsdom): the service table's status order, "since" label, sorting, search and empty state, and opening a service; the app restoring a shared link, Reset clearing the URL, and malformed link parameters being dropped; URL parsing and writing.
 
 ## Deploying to Vercel
 
@@ -255,23 +281,30 @@ To deploy your own copy: in Vercel, **Add New → Project → Import** this repo
 1. Open the app. The **Needs attention** card shows `search`, and the insight panel says why (error rate 3.2×, p95 4.2×, flat traffic).
 2. Open **How this was calculated** on an insight to see the exact rule.
 3. Choose **search** in the Service filter, then the **p95 latency** tab: latency climbs from about 250 ms to 1,389 ms over the last ten days.
-4. Set **To** to Oct 10: the week-over-week figures and alert rules are replaced by a note saying they need 14 days of history.
-5. **Reset filters**, then click **web-gateway** in the table: 29 of 30 days reported, with the Oct 19 gap explained.
-6. Scroll to **Data quality** and open **Show source record** on the conflicting `Payments-API` row.
-7. Use the links in the page footer to open the same view as raw API JSON.
+4. Switch to **Error rate**: the grey band is search's normal range, dots mark days outside it, and the dashed line says **Outside normal from Oct 21**.
+5. Set **To** to Oct 22: the week-over-week rules haven't fired yet, but the panel already shows two warnings for `search` from the daily check. Copy the URL into a new tab: the same view opens.
+6. **Reset filters**, then click **web-gateway** in the table: 29 of 30 days reported, with the Oct 19 gap explained.
+7. Scroll to **Data quality** and open **Show source record** on the conflicting `Payments-API` row.
+8. Use the links in the page footer to open the same view as raw API JSON.
 
 ## Known limitations
 
 - The dataset is loaded from a file at startup. A real version would read from a store and refresh daily.
-- Insight thresholds are fixed constants chosen for this data, not tuned on history or tested for significance.
-- Filters are not kept in the URL, so a filtered view can't be shared by link.
-- Frontend behaviour was verified manually in a browser (filters, detail sheet, reset, mobile layout); there are no automated UI tests.
-- The JS bundle is about 250 kB gzipped, mostly Recharts. It could be split if load time mattered.
+- Thresholds (weekly ratios, the daily 3.5 × MAD and 25% floor) are constants chosen for this data and documented, not tuned on a longer history or tested for significance.
+- With 30 days of data, the daily check can't judge error rate or p95 before about Oct 9, and requests compare weekday groups rather than the same weekday.
+- UI tests cover the table, URL state and app wiring in jsdom; charts and animations were checked by hand in Chrome (desktop and 390 px mobile, plus a simulated reduced-motion preference), not by automated browser tests.
+- The chart's metric tab is not part of the URL.
+- First load is about 185 kB of JavaScript gzipped (React, GSAP, app code); Recharts adds about 120 kB when the chart loads.
 
 ## What I would improve with more time
 
-**Seasonality-aware anomaly detection per service.** Today's rules compare two whole weeks, which handles the weekend dip but reacts a week late and uses fixed thresholds. With more history I would compare each day with the same weekday's recent baseline, using a robust spread (median ± k·MAD). That would surface a regression like `search`'s within a day or two of it starting (Oct 21), instead of after a full week, and it would scale thresholds to each service's normal noise.
+- **Same-weekday baselines and tuned thresholds.** With a few months of history, compare each day with the same weekday, and pick the MAD multiplier per metric by replaying past incidents and counting false alarms.
+- **Alert history and acknowledgement.** Store when each alert started and ended, and let the on-call person mark one as known, so the morning view only shows what's new.
+- **End-to-end browser tests** (Playwright) for the chart markers and the detail panel, run in CI against the production build.
+- **A real data source** that refreshes daily, with the cleaning report kept per load so data problems can be tracked over time.
 
 ## How this was built
 
 Built with **Claude Code** (Anthropic) as the coding agent. It profiled the dataset, proposed the cleaning rules and metric definitions, wrote the code and tests, and checked the running app in a browser (filters, detail view, reset, mobile layout, console errors). Bugs found that way were fixed and are covered by tests where testable: field-level issues missing their source row, OS dark mode leaking into the light theme, and a "-0.00 pp" display.
+
+A second iteration, also with Claude Code, added the daily normal-range check, the chart markers, URL state, UI tests, CI, code splitting and the GSAP motion layer. The browser checks for that round caught a wrong CSS variable name that made the outside-range markers render black, and an empty row the band series added to chart tooltips.

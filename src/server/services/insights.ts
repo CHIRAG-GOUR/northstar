@@ -1,4 +1,14 @@
-import type { DataQualityIssue, Insight, Period, ServiceStatus, Severity, UsageRecord } from '../../shared/types.js';
+import type {
+  AnomalyMetric,
+  DataQualityIssue,
+  Insight,
+  InsightKind,
+  Period,
+  ServiceStatus,
+  Severity,
+  UsageRecord,
+} from '../../shared/types.js';
+import { ANOMALY, type AnomalyRun } from './anomalies.js';
 import { windowStats } from './metrics.js';
 
 /**
@@ -87,6 +97,64 @@ export function trendInsights(
       why: drop
         ? 'A sudden fall in usage can mean clients cannot reach the service, or an upstream change. Confirm it was expected.'
         : 'Capacity and cost scale with traffic. Confirm the growth was expected.',
+    });
+  }
+  return insights;
+}
+
+// Which daily metric (and direction) each week-over-week rule is about.
+const WEEKLY_SIGNAL: Partial<Record<InsightKind, { metric: AnomalyMetric; direction: 'up' | 'down' }>> = {
+  error_rate_increase: { metric: 'errorRate', direction: 'up' },
+  latency_regression: { metric: 'p95_ms', direction: 'up' },
+  traffic_drop: { metric: 'requests', direction: 'down' },
+  traffic_surge: { metric: 'requests', direction: 'up' },
+};
+
+const METRIC_LABEL: Record<AnomalyMetric, string> = {
+  requests: 'Requests',
+  errorRate: 'Error rate',
+  p95_ms: 'p95 latency',
+};
+const formatMetric = (metric: AnomalyMetric, value: number) =>
+  metric === 'errorRate' ? pct(value) : metric === 'p95_ms' ? ms(value) : Math.round(value).toLocaleString('en-US');
+
+/**
+ * Combines the week-over-week rules with daily anomaly runs for one service:
+ * - a weekly insight that has a matching daily run gets the day the change started (`since`);
+ * - a daily run with no weekly insight yet becomes an early warning. Falling errors or latency are
+ *   improvements, so they never raise one.
+ */
+export function withDailySignals(service: string, weekly: Insight[], runs: AnomalyRun[]): Insight[] {
+  const matches = (insight: Insight, run: AnomalyRun) => {
+    const signal = WEEKLY_SIGNAL[insight.kind];
+    return signal?.metric === run.metric && signal.direction === run.direction;
+  };
+  const insights = weekly.map((insight) => {
+    const run = runs.find((r) => matches(insight, r));
+    return run
+      ? {
+          ...insight,
+          since: run.from,
+          detail: `${insight.detail} Daily values first left their normal range on ${formatDay(run.from)}.`,
+        }
+      : insight;
+  });
+
+  for (const run of runs) {
+    if (insights.some((i) => WEEKLY_SIGNAL[i.kind]?.metric === run.metric)) continue;
+    if (run.metric !== 'requests' && run.direction === 'down') continue;
+    const last = run.days.at(-1)!;
+    const label = METRIC_LABEL[run.metric];
+    insights.push({
+      id: `${service}-sustained_anomaly-${run.metric}`,
+      kind: 'sustained_anomaly',
+      severity: run.metric === 'requests' && run.direction === 'up' ? 'info' : 'warning',
+      service,
+      since: run.from,
+      title: `${label} ${run.direction === 'up' ? 'above' : 'below'} its normal range since ${formatDay(run.from)}`,
+      detail: `${run.days.length} days in a row outside the normal range (${formatDay(run.from)}–${formatDay(run.to)}). On ${formatDay(last.date)}: ${formatMetric(run.metric, last.value)} against a normal range of ${formatMetric(run.metric, last.low)}–${formatMetric(run.metric, last.high)}.`,
+      rule: `Each day is compared with the ${ANOMALY.baselineDays} most recent earlier days that were not flagged themselves (for requests, weekdays with weekdays and weekends with weekends). Normal range = median ± ${ANOMALY.threshold} × scaled MAD, and the day must also differ from the median by at least ${ANOMALY.minRelativeChange * 100}%. Raised after ${ANOMALY.sustainedDays} or more days in a row.`,
+      why: 'This catches a change from daily values, before a whole week has moved enough for the week-over-week rules to fire.',
     });
   }
   return insights;

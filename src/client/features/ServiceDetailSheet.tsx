@@ -1,11 +1,13 @@
 import { Crosshair } from 'lucide-react';
-import { Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import type { Change, DailyPoint, ServiceDetail, ServiceStatus } from '@shared/types';
+import { Area, ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import type { Change, DailyPoint, Onset, ServiceDetail, ServiceStatus } from '@shared/types';
 import { Delta, ErrorState, Skeleton, StatusBadge } from '@/components/common';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { toQuery, useApi } from '@/lib/api';
 import { fmt, formatDay, formatRange, relativeChange, signed } from '@/lib/format';
+import { prefersMotion } from '@/lib/motion';
+import { bandOf, hasBand, onsetMarks, outsideDot, OutsideDotIcon } from './chartMarks';
 import { InsightList } from './InsightsPanel';
 import { IssueList } from './DataQualityPanel';
 
@@ -13,21 +15,24 @@ type ChartKey = 'requests' | 'errorRate' | 'p95_ms';
 
 function MiniChart({
   data,
+  onsets,
   dataKey,
   label,
   format,
 }: {
   data: DailyPoint[];
+  onsets: Onset[];
   dataKey: ChartKey;
   label: string;
   format: (n: number | null) => string;
 }) {
+  const animate = prefersMotion();
   return (
     <div className="rounded-lg border p-3">
       <div className="text-muted-foreground text-xs font-medium">{label}</div>
       <div className="mt-2 h-28" role="img" aria-label={`Daily ${label.toLowerCase()} for the selected period`}>
         <ResponsiveContainer width="100%" height="100%">
-          <LineChart data={data} margin={{ top: 4, right: 4, bottom: 0, left: 0 }}>
+          <ComposedChart data={data} margin={{ top: 4, right: 4, bottom: 0, left: 0 }}>
             <XAxis dataKey="date" hide />
             <YAxis hide domain={[0, 'auto']} />
             <Tooltip
@@ -35,16 +40,39 @@ function MiniChart({
               labelFormatter={(d) => formatDay(String(d), true)}
               contentStyle={{ fontSize: 12, borderRadius: 6, borderColor: 'var(--border)' }}
             />
+            {hasBand(data, dataKey) && (
+              <Area
+                dataKey={bandOf(dataKey)}
+                tooltipType="none"
+                type="monotone"
+                stroke="none"
+                fill="var(--foreground)"
+                fillOpacity={0.06}
+                activeDot={false}
+                isAnimationActive={animate}
+              />
+            )}
+            {onsetMarks(onsets, dataKey, data[0]?.date ?? '', true).map((m) => (
+              <ReferenceLine
+                key={m.date}
+                x={m.date}
+                stroke="var(--foreground)"
+                strokeOpacity={0.45}
+                strokeDasharray="3 3"
+              />
+            ))}
             <Line
               type="monotone"
               dataKey={dataKey}
+              name={label}
               stroke="var(--chart-1)"
               strokeWidth={2}
-              dot={false}
+              dot={outsideDot(dataKey, 3)}
               connectNulls={false}
-              isAnimationActive={false}
+              isAnimationActive={animate}
+              animationDuration={600}
             />
-          </LineChart>
+          </ComposedChart>
         </ResponsiveContainer>
       </div>
     </div>
@@ -134,11 +162,26 @@ function DetailBody({ detail, onFocus }: { detail: ServiceDetail; onFocus: () =>
           Daily history · {formatRange(detail.period.from, detail.period.to)}
         </h3>
         <div className="grid gap-3 sm:grid-cols-3">
-          <MiniChart data={detail.daily} dataKey="requests" label="Requests" format={fmt.whole} />
-          <MiniChart data={detail.daily} dataKey="errorRate" label="Error rate" format={(n) => fmt.rate(n)} />
-          <MiniChart data={detail.daily} dataKey="p95_ms" label="p95 latency" format={fmt.ms} />
+          <MiniChart
+            data={detail.daily}
+            onsets={detail.onsets}
+            dataKey="requests"
+            label="Requests"
+            format={fmt.whole}
+          />
+          <MiniChart
+            data={detail.daily}
+            onsets={detail.onsets}
+            dataKey="errorRate"
+            label="Error rate"
+            format={(n) => fmt.rate(n)}
+          />
+          <MiniChart data={detail.daily} onsets={detail.onsets} dataKey="p95_ms" label="p95 latency" format={fmt.ms} />
         </div>
-        <p className="text-muted-foreground text-xs">Gaps mark days with no record or no valid value.</p>
+        <p className="text-muted-foreground text-xs">
+          Grey band: normal daily range. <OutsideDotIcon /> outside it. Dashed line: start of a run of 2+ such days.
+          Gaps mark days with no record or no valid value.
+        </p>
       </section>
 
       <section aria-labelledby="detail-insights" className="space-y-2">

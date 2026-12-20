@@ -1,12 +1,13 @@
 import { ArrowDown, ArrowUp, ArrowUpDown, Search, TriangleAlert, X } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ServiceRow, ServiceStatus, Summary } from '@shared/types';
 import { Delta, Skeleton, StatusBadge } from '@/components/common';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { fmt, relativeChange, signed } from '@/lib/format';
+import { fmt, formatDay, relativeChange, signed } from '@/lib/format';
+import { Flip, gsap, prefersMotion, useGSAP } from '@/lib/motion';
 
 type SortKey = 'service' | 'status' | 'requests' | 'change' | 'errorRate' | 'p95' | 'cost';
 
@@ -62,6 +63,7 @@ function Sparkline({ values }: { values: (number | null)[] }) {
       {segments.map((points) => (
         <polyline
           key={points}
+          data-spark
           points={points}
           fill="none"
           stroke="var(--chart-1)"
@@ -117,6 +119,8 @@ export function ServiceTable({
   onOpenService: (id: string) => void;
 }) {
   const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: 'status', desc: false });
+  const tableRef = useRef<HTMLDivElement>(null);
+  const flipState = useRef<Flip.FlipState | null>(null);
 
   const rows = useMemo(() => {
     const needle = search.trim().toLowerCase();
@@ -133,11 +137,38 @@ export function ServiceTable({
     });
   }, [summary, search, sort]);
 
-  const onSort = (key: SortKey) =>
+  const onSort = (key: SortKey) => {
+    // Record where each row is now, so the re-sorted rows glide to their new places.
+    if (prefersMotion() && tableRef.current)
+      flipState.current = Flip.getState(tableRef.current.querySelectorAll('tr[data-row]'));
     setSort((s) => (s.key === key ? { key, desc: !s.desc } : { key, desc: key !== 'service' && key !== 'status' }));
+  };
+
+  useLayoutEffect(() => {
+    if (!flipState.current) return;
+    Flip.from(flipState.current, { duration: 0.45, ease: 'power2.inOut' });
+    flipState.current = null;
+  }, [sort]);
+
+  // New data: share bars grow from zero and sparklines draw left to right.
+  useGSAP(
+    () => {
+      if (!summary || !prefersMotion()) return;
+      gsap.from('[data-bar]', { scaleX: 0, transformOrigin: 'left center', duration: 0.6, stagger: 0.03 });
+      gsap.utils.toArray<SVGPolylineElement>('[data-spark]').forEach((line) => {
+        const length = line.getTotalLength();
+        gsap.fromTo(
+          line,
+          { strokeDasharray: length, strokeDashoffset: length },
+          { strokeDashoffset: 0, duration: 0.9, clearProps: 'strokeDasharray,strokeDashoffset' },
+        );
+      });
+    },
+    { scope: tableRef, dependencies: [summary] },
+  );
 
   return (
-    <Card className="gap-0 py-0 shadow-xs">
+    <Card ref={tableRef} className="gap-0 py-0 shadow-xs">
       <div className="flex flex-wrap items-center justify-between gap-3 p-4">
         <p className="text-muted-foreground text-sm">
           Select a service for its history, week-over-week comparison and data notes.
@@ -190,7 +221,13 @@ export function ServiceTable({
             {rows.map((r) => {
               const change = requestChange(r);
               return (
-                <TableRow key={r.service} className="cursor-pointer" onClick={() => onOpenService(r.service)}>
+                <TableRow
+                  key={r.service}
+                  data-row
+                  data-flip-id={r.service}
+                  className="cursor-pointer"
+                  onClick={() => onOpenService(r.service)}
+                >
                   <TableCell>
                     <button
                       type="button"
@@ -217,12 +254,17 @@ export function ServiceTable({
                   </TableCell>
                   <TableCell>
                     <StatusBadge status={r.status} />
+                    {r.since && <div className="text-muted-foreground text-xs">since {formatDay(r.since)}</div>}
                   </TableCell>
                   <TableCell className="text-right">{fmt.compact(r.totals.requests)}</TableCell>
                   <TableCell>
                     <div className="flex items-center gap-2">
                       <div className="bg-muted h-1.5 w-16 overflow-hidden rounded-full" aria-hidden>
-                        <div className="bg-chart-1 h-full rounded-full" style={{ width: `${(r.share ?? 0) * 100}%` }} />
+                        <div
+                          data-bar
+                          className="bg-chart-1 h-full rounded-full"
+                          style={{ width: `${(r.share ?? 0) * 100}%` }}
+                        />
                       </div>
                       <span className="text-muted-foreground w-11 text-xs">{fmt.rate(r.share, 1)}</span>
                     </div>

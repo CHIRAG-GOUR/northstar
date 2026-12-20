@@ -1,12 +1,16 @@
 import { CheckCircle2, ChevronRight } from 'lucide-react';
+import { useRef } from 'react';
 import type { Insight, Summary } from '@shared/types';
 import { SeverityLabel, Skeleton } from '@/components/common';
 import { Card } from '@/components/ui/card';
+import { formatDay } from '@/lib/format';
+import { gsap, prefersMotion, useGSAP } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 
 function InsightItem({ insight, onOpenService }: { insight: Insight; onOpenService?: (id: string) => void }) {
   return (
     <li
+      data-insight
       className={cn(
         'rounded-lg border p-3.5',
         insight.severity === 'critical' && 'border-l-critical border-l-2',
@@ -14,7 +18,10 @@ function InsightItem({ insight, onOpenService }: { insight: Insight; onOpenServi
       )}
     >
       <div className="flex items-center justify-between gap-2">
-        <SeverityLabel severity={insight.severity} />
+        <span className="flex items-center gap-2">
+          <SeverityLabel severity={insight.severity} />
+          {insight.since && <span className="text-muted-foreground text-xs">since {formatDay(insight.since)}</span>}
+        </span>
         {onOpenService && (
           <button
             type="button"
@@ -70,27 +77,34 @@ export function InsightsPanel({
   summary: Summary | undefined;
   onOpenService: (id: string) => void;
 }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useGSAP(
+    () => {
+      if (summary && prefersMotion()) gsap.from('[data-insight]', { y: 8, autoAlpha: 0, stagger: 0.06, duration: 0.4 });
+    },
+    { scope: ref, dependencies: [summary] },
+  );
   if (!summary) return <Skeleton className="h-[380px]" />;
   const alerts = summary.insights.filter((i) => i.severity !== 'info');
   const notes = summary.insights.filter((i) => i.severity === 'info');
 
   return (
-    <Card className="gap-0 p-5 shadow-xs">
+    <Card ref={ref} className="gap-0 p-5 shadow-xs">
       <h3 className="text-foreground text-sm font-semibold">What needs attention</h3>
-      <p className="text-muted-foreground text-xs">Rule-based checks, last 7 days vs the 7 before</p>
+      <p className="text-muted-foreground text-xs">Week-over-week rules and each service's normal daily range</p>
       <div className="mt-4">
-        {!summary.comparison ? (
+        {alerts.length > 0 ? (
+          <InsightList insights={alerts} onOpenService={onOpenService} />
+        ) : !summary.comparison ? (
           <p className="text-muted-foreground rounded-lg border border-dashed p-4 text-sm">
-            Trend rules compare two full weeks, so they need a period ending at least 14 days into the data. Widen the
-            date range to see them.
+            No daily value left its normal range. Week-over-week rules compare two full weeks, so they need a period
+            ending at least 14 days into the data.
           </p>
-        ) : alerts.length === 0 ? (
+        ) : (
           <p className="text-good-text flex items-start gap-2 rounded-lg border p-4 text-sm">
             <CheckCircle2 className="mt-0.5 size-4 shrink-0" aria-hidden />
             No service crossed an alert threshold in this period.
           </p>
-        ) : (
-          <InsightList insights={alerts} onOpenService={onOpenService} />
         )}
       </div>
       {notes.length > 0 && (
