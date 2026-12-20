@@ -38,5 +38,6 @@ export const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
     status = 500;
     body = { error: { code: 'internal_error', message: 'Something went wrong on our side.' } };
   }
-  res.status(status).json(body);
+  // Never let the CDN cache a failure (success responses are cacheable, see app.ts).
+  res.set('Cache-Control', 'no-store').status(status).json(body);
 };

@@ -63,6 +63,7 @@ describe('API', () => {
   ])('GET %s → %i %s', async (url, status, code) => {
     const res = await request(app).get(url).expect(status);
     expect(res.body.error.code).toBe(code);
+    expect(res.headers['cache-control']).toBe('no-store');
     expect(typeof res.body.error.message).toBe('string');
   });
 

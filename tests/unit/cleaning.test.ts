@@ -54,6 +54,16 @@ describe('cleanDataset: the supplied service-usage.json', () => {
     const day = data.records.find((r) => r.service === 'search' && r.date === '2026-10-09');
     expect(day).toMatchObject({ cost_usd: null, requests: 273_809, errors: 1_695, p95_ms: 248 });
   });
+
+  it('points every field-level issue at its source row so it can be inspected', () => {
+    const fieldIssues = data.issues.filter((i) => i.kind === 'missing_value' || i.kind === 'invalid_value');
+    expect(fieldIssues.map((i) => [i.service, i.field, i.sourceRow])).toEqual([
+      ['media-resize', 'p95_ms', 38],
+      ['search', 'cost_usd', 67],
+      ['auth-api', 'p95_ms', 114],
+    ]);
+    expect(fieldIssues.every((i) => i.source !== null)).toBe(true);
+  });
 });
 
 describe('cleanDataset: edge cases', () => {
