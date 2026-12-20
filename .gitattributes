@@ -1,0 +1,3 @@
+* text=auto eol=lf
+# Keep the supplied dataset byte-for-byte identical to the original.
+service-usage.json -text
