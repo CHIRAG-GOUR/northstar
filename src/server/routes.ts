@@ -40,7 +40,10 @@ export function createRouter(loadData: () => CleanDataset = getDataset): Router 
     const data = loadData();
     const filter = resolveFilter(data, usageQuerySchema.parse(req.query));
     const records = filterRecords(data.records, filter);
-    res.json({ data: records, meta: { ...toPeriod(filter.from, filter.to), services: filter.services, count: records.length } });
+    res.json({
+      data: records,
+      meta: { ...toPeriod(filter.from, filter.to), services: filter.services, count: records.length },
+    });
   });
 
   router.get('/usage/summary', (req, res) => {

@@ -32,7 +32,11 @@ export function resolveFilter(
   const from = query.from && query.from > data.from ? query.from : data.from;
   const to = query.to && query.to < data.to ? query.to : data.to;
   if (from > to) {
-    throw new HttpError(400, 'range_outside_data', `The data covers ${data.from} to ${data.to}; the requested range has no days in it.`);
+    throw new HttpError(
+      400,
+      'range_outside_data',
+      `The data covers ${data.from} to ${data.to}; the requested range has no days in it.`,
+    );
   }
   return { services: query.service ? [query.service] : data.services, from, to };
 }

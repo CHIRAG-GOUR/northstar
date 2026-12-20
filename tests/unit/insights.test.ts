@@ -24,11 +24,15 @@ describe('trendInsights', () => {
 
   it('flags a moderate latency rise as a warning', () => {
     const { records } = cleanDataset(series('alpha', 14, (d) => ({ p95_ms: d >= 7 ? 130 : 100 })));
-    expect(trendInsights(records, 'alpha', windows)).toMatchObject([{ kind: 'latency_regression', severity: 'warning' }]);
+    expect(trendInsights(records, 'alpha', windows)).toMatchObject([
+      { kind: 'latency_regression', severity: 'warning' },
+    ]);
   });
 
   it('flags a traffic drop', () => {
-    const { records } = cleanDataset(series('alpha', 14, (d) => ({ requests: d >= 7 ? 500 : 1_000, errors: d >= 7 ? 5 : 10 })));
+    const { records } = cleanDataset(
+      series('alpha', 14, (d) => ({ requests: d >= 7 ? 500 : 1_000, errors: d >= 7 ? 5 : 10 })),
+    );
     expect(trendInsights(records, 'alpha', windows)).toMatchObject([{ kind: 'traffic_drop', severity: 'warning' }]);
   });
 

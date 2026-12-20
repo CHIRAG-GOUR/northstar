@@ -15,7 +15,7 @@
     "verbatimModuleSyntax": true,
     "skipLibCheck": true,
     "noEmit": true,
-    "paths": { "@/*": ["./src/client/*"] }
+    "paths": { "@/*": ["./src/client/*"], "@shared/*": ["./src/shared/*"] }
   },
   "include": ["src/client", "src/shared"]
 }

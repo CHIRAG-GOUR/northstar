@@ -95,14 +95,21 @@ export function cleanDataset(source: unknown): CleanDataset {
       cost_usd: r.cost_usd ?? null,
     };
     const key = `${r.date}|${service}`;
-    const fingerprint = JSON.stringify([r.service, r.region, r.requests, r.errors, r.p95_ms ?? null, r.cost_usd ?? null]);
+    const fingerprint = JSON.stringify([
+      r.service,
+      r.region,
+      r.requests,
+      r.errors,
+      r.p95_ms ?? null,
+      r.cost_usd ?? null,
+    ]);
     const group = groups.get(key) ?? [];
     group.push({ record, sourceRow, rawName: r.service, raw, fingerprint });
     groups.set(key, group);
   });
 
   // 2. One record per (date, service): drop exact duplicates, refuse to guess between conflicting ones.
-  const records: UsageRecord[] = [];
+  const kept: Candidate[] = [];
   for (const group of groups.values()) {
     const distinct: Candidate[] = [];
     for (const candidate of group) {
@@ -124,10 +131,11 @@ export function cleanDataset(source: unknown): CleanDataset {
     }
 
     // Prefer a record whose name was already canonical; a re-cased name is the less trustworthy one.
-    const kept = distinct.find((c) => c.rawName === c.record.service) ?? distinct[0];
-    if (!kept) continue;
+    const winner = distinct.find((c) => c.rawName === c.record.service) ?? distinct[0];
+    if (!winner) continue;
+    kept.push(winner);
     for (const candidate of distinct) {
-      if (candidate === kept) continue;
+      if (candidate === winner) continue;
       const { service, date } = candidate.record;
       report({
         kind: 'conflicting_record',
@@ -138,29 +146,28 @@ export function cleanDataset(source: unknown): CleanDataset {
         field: 'service',
         message:
           candidate.rawName !== service
-            ? `Service name "${candidate.rawName}" normalizes to "${service}", which already has a different record for ${date} (source row ${kept.sourceRow}). The two cannot both be right, so this one is excluded rather than merged.`
-            : `Second, different record for ${service} on ${date}. Kept source row ${kept.sourceRow}; excluded this one.`,
+            ? `Service name "${candidate.rawName}" normalizes to "${service}", which already has a different record for ${date} (source row ${winner.sourceRow}). The two cannot both be right, so this one is excluded rather than merged.`
+            : `Second, different record for ${service} on ${date}. Kept source row ${winner.sourceRow}; excluded this one.`,
         source: candidate.raw,
       });
     }
-    if (kept.rawName !== kept.record.service) {
+    if (winner.rawName !== winner.record.service) {
       report({
         kind: 'inconsistent_name',
         action: 'normalized',
-        service: kept.record.service,
-        date: kept.record.date,
-        sourceRow: kept.sourceRow,
+        service: winner.record.service,
+        date: winner.record.date,
+        sourceRow: winner.sourceRow,
         field: 'service',
-        message: `Service name "${kept.rawName}" normalized to "${kept.record.service}".`,
-        source: kept.raw,
+        message: `Service name "${winner.rawName}" normalized to "${winner.record.service}".`,
+        source: winner.raw,
       });
     }
-    records.push(kept.record);
   }
 
   // 3. Field-level checks on the records we keep.
-  for (const record of records) {
-    const ctx = { service: record.service, date: record.date, sourceRow: null, source: null };
+  for (const { record, sourceRow, raw } of kept) {
+    const ctx = { service: record.service, date: record.date, sourceRow, source: raw };
     if (record.p95_ms === null) {
       report({
         ...ctx,
@@ -199,6 +206,7 @@ export function cleanDataset(source: unknown): CleanDataset {
     }
   }
 
+  const records = kept.map((c) => c.record);
   records.sort((a, b) => a.date.localeCompare(b.date) || a.service.localeCompare(b.service));
   const services = [...new Set(records.map((r) => r.service))].sort();
   const from = records[0]?.date ?? '';

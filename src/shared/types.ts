@@ -100,11 +100,7 @@ export type Severity = 'critical' | 'warning' | 'info';
 export type ServiceStatus = 'investigate' | 'watch' | 'healthy';
 
 export type InsightKind =
-  | 'error_rate_increase'
-  | 'latency_regression'
-  | 'traffic_drop'
-  | 'traffic_surge'
-  | 'data_quality';
+  'error_rate_increase' | 'latency_regression' | 'traffic_drop' | 'traffic_surge' | 'data_quality';
 
 export interface Insight {
   id: string;

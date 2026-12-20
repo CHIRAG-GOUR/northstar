@@ -130,4 +130,3 @@ export function statusFor(insights: Insight[]): ServiceStatus {
 function ratio(current: number | null, previous: number | null): number | null {
   return current !== null && previous !== null && previous > 0 ? current / previous : null;
 }
-

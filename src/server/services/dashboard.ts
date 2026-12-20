@@ -24,7 +24,8 @@ import {
 function issuesInPeriod(data: CleanDataset, filter: Filter): DataQualityIssue[] {
   const services = new Set(filter.services);
   return data.issues.filter(
-    (i) => i.service !== null && services.has(i.service) && i.date !== null && i.date >= filter.from && i.date <= filter.to,
+    (i) =>
+      i.service !== null && services.has(i.service) && i.date !== null && i.date >= filter.from && i.date <= filter.to,
   );
 }
 
@@ -95,7 +96,9 @@ export function getServiceDetail(data: CleanDataset, filter: Filter): ServiceDet
     comparison: windows ? compare(data.records, [service], windows) : null,
     daily: dailySeries(records, filter),
     insights: getInsights(data, filter),
-    issues: data.issues.filter((i) => i.service === service && (i.date === null || (i.date >= filter.from && i.date <= filter.to))),
+    issues: data.issues.filter(
+      (i) => i.service === service && (i.date === null || (i.date >= filter.from && i.date <= filter.to)),
+    ),
   };
 }
 
